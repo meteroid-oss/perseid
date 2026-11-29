@@ -3588,6 +3588,70 @@ fn java_enums_keep_unknown_values_and_docs_are_html() {
     assert!(api.contains("<code>created</code> &amp;"), "{api}");
 }
 
+#[test]
+fn extensible_enums_take_values_the_sdk_does_not_list() {
+    let dir = project_from("petstore.yaml", &["typescript", "python", "java"]);
+    let spec = r##"
+openapi: 3.1.0
+info: { title: Shop, version: "1" }
+servers: [{ url: https://x.example.com }]
+paths:
+  /orders:
+    post:
+      operationId: create_order
+      tags: [orders]
+      parameters:
+        - name: channel
+          in: query
+          schema: { type: string, enum: [web, store], x-extensible-enum: [web, store] }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+components:
+  schemas:
+    Status: { type: string, enum: [draft, paid], x-extensible-enum: [draft, paid] }
+    Order:
+      type: object
+      required: [status, kind]
+      properties:
+        status: { $ref: '#/components/schemas/Status' }
+        kind: { type: string, enum: [card], x-extensible-enum: [card] }
+        speed: { type: string, x-extensible-enum: [fast, slow] }
+"##;
+    fs::write(dir.path().join("openapi.yaml"), spec).unwrap();
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let read = |path: &str| fs::read_to_string(dir.path().join(path)).unwrap();
+    for (file, name) in [
+        ("status.ts", "Status"),
+        ("orderSpeed.ts", "OrderSpeed"),
+        ("createOrderChannel.ts", "CreateOrderChannel"),
+    ] {
+        let ts = read(&format!("typescript/src/models/{file}"));
+        let open =
+            format!("export type {name} = (typeof {name})[keyof typeof {name}] | (string & {{}});");
+        assert!(ts.contains(&open), "no `{open}` in {ts}");
+    }
+    let orders = read("python/petstore/api/orders.py");
+    for text in [
+        "kind: str,",
+        "status: Status | StatusLiteral | str,",
+        "speed: OrderSpeed | OrderSpeedLiteral | str | None = None,",
+        "channel: CreateOrderChannel | CreateOrderChannelLiteral | str | None = None,",
+    ] {
+        assert!(orders.contains(text), "no `{text}` in {orders}");
+    }
+    let order = read("java/src/main/java/com/petstore/models/Order.java");
+    for text in [
+        "Builder status(String status)",
+        "Builder speed(String speed)",
+    ] {
+        assert!(order.contains(text), "no `{text}` in {order}");
+    }
+}
+
 const LANGUAGES: [&str; 6] = ["rust", "typescript", "python", "go", "java", "csharp"];
 
 #[test]

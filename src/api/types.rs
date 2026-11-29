@@ -2226,7 +2226,8 @@ impl Field {
             .const_value
             .clone()
             .or_else(|| match obj.enum_values.as_deref() {
-                Some([value]) => Some(value.clone()),
+                // The one value an open enum lists so far is no constant.
+                Some([value]) if !is_open_enum(&obj.extensions) => Some(value.clone()),
                 _ => None,
             })
             .filter(|v| v.is_string() || v.is_boolean() || v.is_i64() || v.is_u64());
