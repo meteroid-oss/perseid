@@ -1262,20 +1262,55 @@ fn add_promoted(
     let mut name = base.clone();
     for n in 2.. {
         match new_types.get(&name) {
-            Some(promoted) if promoted.data == data => break,
+            Some(promoted) if same_but_value_docs(&promoted.data, &data) => break,
             None if !existing.type_names.contains(&name) => break,
             _ => name = format!("{base}{n}"),
         }
     }
-    new_types.entry(name.clone()).or_insert_with(|| Type {
-        name: name.clone(),
-        description: None,
-        deprecated: false,
-        discriminator_defaults: BTreeMap::new(),
-        constraints: None,
-        data,
-    });
+    match new_types.entry(name.clone()) {
+        btree_map::Entry::Occupied(mut promoted) => {
+            if let (
+                TypeData::StringEnum {
+                    value_descriptions: known,
+                    ..
+                },
+                TypeData::StringEnum {
+                    value_descriptions, ..
+                },
+            ) = (&mut promoted.get_mut().data, data)
+            {
+                for (value, doc) in value_descriptions {
+                    known.entry(value).or_insert(doc);
+                }
+            }
+        }
+        btree_map::Entry::Vacant(slot) => {
+            slot.insert(Type {
+                name: name.clone(),
+                description: None,
+                deprecated: false,
+                discriminator_defaults: BTreeMap::new(),
+                constraints: None,
+                data,
+            });
+        }
+    }
     name
+}
+
+/// Whether `a` and `b` are the same type, the documentation of enum values aside.
+fn same_but_value_docs(a: &TypeData, b: &TypeData) -> bool {
+    match (a, b) {
+        (
+            TypeData::StringEnum { values, open, .. },
+            TypeData::StringEnum {
+                values: other_values,
+                open: other_open,
+                ..
+            },
+        ) => values == other_values && open == other_open,
+        _ => a == b,
+    }
 }
 
 fn promote_field_type(
@@ -1289,9 +1324,11 @@ fn promote_field_type(
             values,
             title,
             open,
+            value_descriptions,
         } => {
             let open = *open;
             let values = std::mem::take(values);
+            let value_descriptions = std::mem::take(value_descriptions);
             if let Some(existing_name) = existing.by_values.get(&values) {
                 *ft = FieldType::SchemaRef {
                     name: existing_name.clone(),
@@ -1300,7 +1337,11 @@ fn promote_field_type(
                 return Ok(());
             }
             let title = title.take();
-            let data = TypeData::StringEnum { values, open };
+            let data = TypeData::StringEnum {
+                values,
+                open,
+                value_descriptions,
+            };
             let name = add_promoted(
                 title.as_deref().unwrap_or(base_name),
                 data,
@@ -1408,6 +1449,32 @@ fn is_open_enum(extensions: &BTreeMap<String, serde_json::Value>) -> bool {
     extensions.get(crate::spec::OPEN_ENUM) == Some(&serde_json::Value::Bool(true))
 }
 
+/// The documentation of the string `values` of an enum, from `x-enum-descriptions` (the
+/// openapi-generator convention): one per value, in order, empty for none. A list of another
+/// length is ignored.
+fn enum_descriptions(
+    values: &[serde_json::Value],
+    extensions: &BTreeMap<String, serde_json::Value>,
+) -> BTreeMap<String, String> {
+    let Some(serde_json::Value::Array(docs)) = extensions.get("x-enum-descriptions") else {
+        return BTreeMap::new();
+    };
+    if docs.len() != values.len() {
+        return BTreeMap::new();
+    }
+    let mut described = BTreeMap::new();
+    for (value, doc) in values.iter().zip(docs) {
+        let (Some(value), Some(doc)) = (value.as_str(), doc.as_str().map(str::trim)) else {
+            continue;
+        };
+        if !doc.is_empty() {
+            let doc = super::html::doc(Some(doc.to_owned())).unwrap_or_default();
+            described.entry(value.to_owned()).or_insert(doc);
+        }
+    }
+    described
+}
+
 /// Whether a `oneOf`/`anyOf` part only states which properties are required, which constrains
 /// values without adding a type.
 fn is_required_only(part: &Schema) -> bool {
@@ -1493,7 +1560,16 @@ impl Type {
         };
         let alias = |s: SchemaObject| -> anyhow::Result<Self> {
             Ok(ty(match FieldType::from_schema_object(s)? {
-                FieldType::StringEnum { values, open, .. } => TypeData::StringEnum { values, open },
+                FieldType::StringEnum {
+                    values,
+                    open,
+                    value_descriptions,
+                    ..
+                } => TypeData::StringEnum {
+                    values,
+                    open,
+                    value_descriptions,
+                },
                 target => TypeData::Alias {
                     target: Box::new(target),
                 },
@@ -1551,7 +1627,7 @@ impl Type {
                 TypeData::from_integer_enum(values, enum_varnames(&s.extensions)?)?
             }
             Some(InstanceType::String) => match s.enum_values {
-                Some(values) => TypeData::from_string_enum(values, is_open_enum(&s.extensions))?,
+                Some(values) => TypeData::from_string_enum(values, &s.extensions)?,
                 // A `format` types the alias like an inline schema of it: a date, a decimal...
                 None if !matches!(FieldType::from_schema_object(s.clone())?, FieldType::String) => {
                     return alias(s);
@@ -1754,6 +1830,9 @@ pub(crate) enum TypeData {
         /// Any other string is valid too: the spec lists the values next to a plain string.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         open: bool,
+        /// The documentation of each value that has one, from `x-enum-descriptions`.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        value_descriptions: BTreeMap<String, String>,
     },
     IntegerEnum {
         variants: Vec<(String, i64)>,
@@ -2075,9 +2154,13 @@ impl TypeData {
         })
     }
 
-    fn from_string_enum(values: Vec<serde_json::Value>, open: bool) -> anyhow::Result<TypeData> {
+    fn from_string_enum(
+        values: Vec<serde_json::Value>,
+        extensions: &BTreeMap<String, serde_json::Value>,
+    ) -> anyhow::Result<TypeData> {
         Ok(Self::StringEnum {
-            open,
+            open: is_open_enum(extensions),
+            value_descriptions: enum_descriptions(&values, extensions),
             values: values
                 .into_iter()
                 .enumerate()
@@ -2589,6 +2672,8 @@ pub(crate) enum FieldType {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         open: bool,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        value_descriptions: BTreeMap<String, String>,
     },
     /// An inline integer enum, promoted like a [`FieldType::StringEnum`].
     IntegerEnum {
@@ -2785,6 +2870,7 @@ impl FieldType {
             },
             Some(InstanceType::String) => {
                 if let Some(values) = obj.enum_values {
+                    let value_descriptions = enum_descriptions(&values, &obj.extensions);
                     let mut values: Vec<String> = values
                         .into_iter()
                         .enumerate()
@@ -2810,6 +2896,7 @@ impl FieldType {
                             values,
                             title,
                             open,
+                            value_descriptions,
                         },
                         nullable,
                     ));
@@ -4529,6 +4616,7 @@ mod tests {
             TypeData::StringEnum {
                 values: vec!["bps".into(), "Bps".into()],
                 open: false,
+                value_descriptions: BTreeMap::new(),
             }
         );
         assert_eq!(
@@ -4536,8 +4624,98 @@ mod tests {
             TypeData::StringEnum {
                 values: vec!["lt".into(), "gt".into()],
                 open: false,
+                value_descriptions: BTreeMap::new(),
             }
         );
+    }
+
+    #[test]
+    fn enum_values_are_documented_by_x_enum_descriptions() {
+        let types = types_from(json!({
+            "Status": {
+                "type": "string",
+                "enum": ["draft", "paid", null, "void", "draft"],
+                "x-enum-descriptions": ["Not sent <b>yet</b>.", " ", "Never.", "Gone.", "Again."]
+            },
+            "Mismatched": {
+                "type": "string",
+                "enum": ["a", "b"],
+                "x-enum-descriptions": ["A"]
+            },
+            "Holder": { "type": "object", "properties": { "mode": {
+                "type": "string",
+                "enum": ["fast", "slow"],
+                "x-enum-descriptions": ["", "Cheap."]
+            } } }
+        }));
+        let descriptions = |data: &TypeData| match data {
+            TypeData::StringEnum {
+                value_descriptions, ..
+            } => value_descriptions.clone(),
+            other => panic!("not a string enum: {other:?}"),
+        };
+        let expected = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(v, d)| ((*v).to_owned(), (*d).to_owned()))
+                .collect()
+        };
+        // An empty description is skipped, and the first of a duplicated value wins.
+        assert_eq!(
+            descriptions(&types["Status"].data),
+            expected(&[("draft", "Not sent **yet**."), ("void", "Gone.")])
+        );
+        assert_eq!(descriptions(&types["Mismatched"].data), BTreeMap::new());
+        let FieldType::StringEnum {
+            value_descriptions, ..
+        } = field_type(&types, "Holder", "mode")
+        else {
+            panic!("an inline enum");
+        };
+        assert_eq!(value_descriptions, &expected(&[("slow", "Cheap.")]));
+    }
+
+    #[test]
+    fn promoted_enums_keep_their_value_descriptions() {
+        let mut types = types_from(json!({
+            "Holder": { "type": "object", "properties": { "mode": {
+                "type": "string",
+                "enum": ["fast", "slow"],
+                "x-enum-descriptions": ["Quick.", "Cheap."]
+            } } }
+        }));
+        promote_inline_enums(&mut types, &mut Resources::new(), &BTreeSet::new()).unwrap();
+        let FieldType::SchemaRef { name, .. } = field_type(&types, "Holder", "mode") else {
+            panic!("a promoted enum");
+        };
+        let TypeData::StringEnum {
+            value_descriptions, ..
+        } = &types[name].data
+        else {
+            panic!("a string enum");
+        };
+        assert_eq!(value_descriptions["fast"], "Quick.");
+        assert_eq!(value_descriptions["slow"], "Cheap.");
+    }
+
+    #[test]
+    fn enums_differing_only_in_value_docs_are_promoted_once() {
+        let inline = |doc: &str| {
+            json!({ "title": "Mode", "type": "string", "enum": ["fast", "slow"],
+                "x-enum-descriptions": [doc, ""] })
+        };
+        let mut types = types_from(json!({
+            "A": { "type": "object", "properties": { "mode": inline("Quick.") } },
+            "B": { "type": "object", "properties": { "mode": inline("") } }
+        }));
+        promote_inline_enums(&mut types, &mut Resources::new(), &BTreeSet::new()).unwrap();
+        for owner in ["A", "B"] {
+            let FieldType::SchemaRef { name, .. } = field_type(&types, owner, "mode") else {
+                panic!("a promoted enum");
+            };
+            assert_eq!(name, "Mode");
+        }
+        assert!(!types.contains_key("Mode2"));
     }
 
     #[test]

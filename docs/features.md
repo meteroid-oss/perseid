@@ -248,6 +248,18 @@ values. An enum is open when the spec says other strings are valid too:
 The arguments of an open enum also take any string: `(string & {})` in TypeScript, `str` in
 Python, a `String` setter in Java. An open enum of one value is no constant to fill in.
 
+`x-enum-descriptions` (openapi-generator's convention) documents each value of a string enum,
+listed in `enum` order: each SDK gives the value's constant or variant that doc comment. An
+empty description is skipped, and a list of another length is ignored.
+
+```yaml
+Status:
+  type: string
+  enum: [draft, paid, void]
+  x-extensible-enum: [draft, paid, void]
+  x-enum-descriptions: ["Not sent yet.", "", "Cancelled."]
+```
+
 ## Base URL
 
 Every operation goes to the client's one base URL. Generated operations, or their path items,

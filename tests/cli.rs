@@ -3655,6 +3655,77 @@ components:
 const LANGUAGES: [&str; 6] = ["rust", "typescript", "python", "go", "java", "csharp"];
 
 #[test]
+fn enum_values_are_documented_by_x_enum_descriptions_in_every_language() {
+    let dir = project_from("petstore.yaml", &LANGUAGES);
+    let spec = r##"
+openapi: 3.1.0
+info: { title: Shop, version: "1" }
+servers: [{ url: https://x.example.com }]
+paths:
+  /orders:
+    get:
+      operationId: list_orders
+      tags: [orders]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+components:
+  schemas:
+    Status:
+      type: string
+      enum: [draft, paid]
+      x-enum-descriptions: ["Not sent yet.", ""]
+    Order:
+      type: object
+      properties:
+        status: { $ref: '#/components/schemas/Status' }
+        speed:
+          type: string
+          enum: [fast, slow]
+          x-enum-descriptions: ["Mismatched, so ignored."]
+"##;
+    fs::write(dir.path().join("openapi.yaml"), spec).unwrap();
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let documented = [
+        (
+            "rust/src/models/status.rs",
+            "/// Not sent yet.\n    Draft,\n    Paid,",
+        ),
+        (
+            "typescript/src/models/status.ts",
+            "/** Not sent yet. */\n    Draft: \"draft\",\n    Paid:",
+        ),
+        (
+            "python/petstore/models/status.py",
+            "DRAFT = \"draft\"\n    \"\"\"Not sent yet.\"\"\"\n    PAID = \"paid\"\n",
+        ),
+        (
+            "go/status.go",
+            "// Not sent yet.\nStatusDraft Status = \"draft\"\nStatusPaid",
+        ),
+        (
+            "java/src/main/java/com/petstore/models/Status.java",
+            "/** Not sent yet. */\n    public static final Status DRAFT",
+        ),
+        (
+            "csharp/Petstore/Models/Status.cs",
+            "/// Not sent yet.\n/// </summary>\n    public static Status Draft",
+        ),
+    ];
+    for (path, text) in documented {
+        let file = fs::read_to_string(dir.path().join(path)).unwrap();
+        assert!(file.contains(text), "no `{text}` in {path}: {file}");
+    }
+    for language in LANGUAGES {
+        let all = files(&dir.path().join(language));
+        assert!(
+            all.iter().all(|(_, text)| !text.contains("Mismatched")),
+            "{language}: descriptions of another length are used"
+        );
+    }
+}
+
+#[test]
 fn header_parameters_are_documented_with_their_description_in_every_language() {
     let dir = project_from("petstore.yaml", &LANGUAGES);
     let spec = r##"

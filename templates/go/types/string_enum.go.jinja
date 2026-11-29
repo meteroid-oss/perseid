@@ -18,8 +18,10 @@ package {{ sdk.package_name }}
 // Known values of {{ type_name }}.
 //
 // The API may add new values over time; unknown values round-trip unchanged.
+{% set docs = type.value_descriptions | default({}) -%}
 const (
-{% for value in type.values %}{{ go_const(type.name, names[loop.index0], type_names) }} {{ type_name }} = {{ value | tojson }}
+{% for value in type.values %}{% if docs[value] %}{{ docs[value] | to_doc_comment(style="go") }}
+{% endif %}{{ go_const(type.name, names[loop.index0], type_names) }} {{ type_name }} = {{ value | tojson }}
 {% endfor %})
 
 // All{{ type_name }}Values lists every {{ type_name }} value known to this SDK version.

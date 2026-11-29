@@ -1,10 +1,13 @@
-{#- An open enum: `members` name `values` (Java literals). -#}
+{#- An open enum: `members` name `values` (Java literals), which `value_docs` may document. -#}
 {% set raw_ty = "Long" if integer is defined else "String" -%}
 {% set raw_param = "long" if integer is defined else "String" -%}
 {% set as_raw = "asLong" if integer is defined else "asString" -%}
 {% set known_ty = "KnownValue" if ty_name == "Known" else "Known" -%}
 {% set value_ty = "ValueEnum" if ty_name == "Value" else "Value" -%}
 {% set unknown = "_UNKNOWN_VALUE" if "_UNKNOWN" in members else "_UNKNOWN" -%}
+{% macro constant_doc(member, index) -%}
+{% if value_docs is defined and value_docs[index] %}{{ m.javadoc(value_docs[index]) }}{% else %}/** The {@code {{ member }}} constant. */{% endif %}
+{%- endmacro -%}
 package {{ sdk.java_package }}.models;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -24,7 +27,11 @@ is an enum to switch on, {@code {{ unknown }}} for them, and {@link #known()} th
 {% if type.deprecated %}@Deprecated{% endif %}
 public final class {{ ty_name }} implements ToQueryParam {
     {% for value in values -%}
+    {% if value_docs is defined and value_docs[loop.index0] -%}
+    {{ m.javadoc(value_docs[loop.index0]) }}
+    {% else -%}
     /** The value {@code {{ value | replace("@", "&#64;") | java_comment }}}. */
+    {% endif -%}
     public static final {{ ty_name }} {{ members[loop.index0] }} = new {{ ty_name }}({{ value }}, {{ value_ty }}.{{ members[loop.index0] }});
     {% endfor %}
     private static final Map<{{ raw_ty }}, {{ ty_name }}> constants = Map.ofEntries(
@@ -117,7 +124,7 @@ public final class {{ ty_name }} implements ToQueryParam {
     /** The values this version of the SDK knows. */
     public enum {{ known_ty }} {
         {% for member in members -%}
-        /** The {@code {{ member }}} constant. */
+        {{ constant_doc(member, loop.index0) }}
         {{ member }}{% if not loop.last %},{% endif %}
         {% endfor -%}
     }
@@ -125,7 +132,7 @@ public final class {{ ty_name }} implements ToQueryParam {
     /** The values this version of the SDK knows, and {@code {{ unknown }}} for the others. */
     public enum {{ value_ty }} {
         {% for member in members -%}
-        /** The {@code {{ member }}} constant. */
+        {{ constant_doc(member, loop.index0) }}
         {{ member }},
         {% endfor -%}
         /** A value this version of the SDK does not know. */

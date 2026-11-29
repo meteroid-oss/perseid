@@ -3,7 +3,9 @@
 {% set ty_name = type.name | to_upper_camel_case -%}
 {% set owner = "schema `" ~ type.name ~ "`" -%}
 {% set members = type.values | enum_names | idents("shouty", "java", owner) -%}
-{% set ns = namespace(values=[]) -%}
-{% for value in type.values %}{% set ns.values = ns.values + [value | tojson] %}{% endfor -%}
+{% set described = type.value_descriptions | default({}) -%}
+{% set ns = namespace(values=[], docs=[]) -%}
+{% for value in type.values %}{% set ns.values = ns.values + [value | tojson] %}{% set ns.docs = ns.docs + [described[value] | default("")] %}{% endfor -%}
 {% set values = ns.values -%}
+{% set value_docs = ns.docs -%}
 {% include "types/open_enum.java.jinja" %}

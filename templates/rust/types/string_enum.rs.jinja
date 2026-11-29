@@ -7,11 +7,15 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 {% set names = type.values | enum_names -%}
 {% set variants = names | map("to_rust_variant") | list -%}
 {% set unknown = unknown_variant(variants) -%}
+{% set docs = type.value_descriptions | default({}) -%}
 {{ doc_comment }}
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum {{ name }} {
     {% for value in type.values -%}
+        {% if docs[value] -%}
+        {{ docs[value] | to_doc_comment(style="rust") }}
+    {% endif -%}
         {{ variants[loop.index0] }},
     {% endfor -%}
     /// A value this version of the SDK does not know yet.
