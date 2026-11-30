@@ -1,8 +1,12 @@
 {% set type_name = type.name | to_upper_camel_case -%}
 {% set members = type.values | enum_names | idents("pascal", none, "schema `" ~ type.name ~ "`") -%}
+{% set docs = type.value_descriptions | default({}) -%}
 {{ doc_comment }}
 export const {{ type_name }} = {
     {% for value in type.values -%}
+    {% if docs[value] -%}
+    {{ docs[value] | to_doc_comment(style="js") }}
+    {% endif -%}
     {{ members[loop.index0] }}: {{ value | tojson }},
     {% endfor -%}
 } as const;

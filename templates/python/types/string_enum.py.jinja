@@ -8,8 +8,12 @@ class {{ type.name | to_upper_camel_case }}(StrEnum):
     {{ docstring(type.description if type.description is defined else "The values of `" ~ type.name ~ "`; others are kept as received.") | indent(4) }}
 
     {%- set members = type.values | enum_names | idents("shouty", "python", "schema `" ~ type.name ~ "`") %}
+    {%- set docs = type.value_descriptions | default({}) %}
     {%- for value in type.values %}
     {{ members[loop.index0] }} = {{ py_str(value) }}
+    {%- if docs[value] %}
+    {{ docstring(docs[value]) | indent(4) }}
+    {%- endif %}
     {%- endfor %}
 {%- set alias = literal_alias(type, type_names) %}
 {%- if alias %}

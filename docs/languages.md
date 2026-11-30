@@ -417,7 +417,7 @@ Methods return an `APIPromise`. `.withResponse()` gives `{ data, response, reque
   are kept. `validate_responses = false` under `[typescript]` turns the checks off.
 - With a non-default `int64`, `parseJson` and `stringifyJson` do the same for webhook payloads.
 - Enums are `const` objects with a union type of their values: a typo does not compile. An
-  open enum (`anyOf: [string, enum]`) also takes any string, and so do the enums of the models
+  open enum (`anyOf: [string, enum]`, `x-extensible-enum`) also takes any string, and so do the enums of the models
   only responses carry, as a later API version may send new values. Parsing keeps them either way.
 - Tagged unions are unions of interfaces keyed by the discriminator. A tag the variant's schema
   makes optional is optional, filled in when sent. Variants sharing a tag (OpenAI's `message`

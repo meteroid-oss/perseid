@@ -520,6 +520,19 @@ components:
     IntEnum:
       type: integer
       enum: [-1, 0, 1, 2, 100]
+    # Values documented by `x-enum-descriptions`, in an open `x-extensible-enum`.
+    DescribedEnum:
+      type: string
+      description: Each value has its own documentation.
+      enum: [plain, star, quotes, markup, none, paragraphs]
+      x-extensible-enum: [plain, star, quotes, markup, none, paragraphs]
+      x-enum-descriptions:
+        - "A plain value."
+        - "Ends a comment: */ as a release/*/* glob does."
+        - 'Quotes """ and a \ backslash, ending in a quote "'
+        - "Markup: <b>bold</b> & `code`, and an @tag."
+        - ""
+        - "Two paragraphs.\n\nThe second one."
     NegativeEnum:
       type: integer
       enum: [-10, -5, 5]
@@ -576,6 +589,8 @@ components:
       properties:
         collide: {$ref: '#/components/schemas/Collide'}
         symbols: {$ref: '#/components/schemas/Symbols'}
+        described: {$ref: '#/components/schemas/DescribedEnum'}
+        described_inline: {type: string, enum: [x, y], x-enum-descriptions: [The x., The y.]}
         ints: {$ref: '#/components/schemas/IntEnum'}
         negative: {$ref: '#/components/schemas/NegativeEnum'}
         named_int: {$ref: '#/components/schemas/NamedIntEnum'}

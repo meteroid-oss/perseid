@@ -8,6 +8,8 @@
 {{ id }}{% if id in ["Value", values_class, "IsKnown", "Equals", "GetHashCode", "ToString"] %}Variant{% endif %}
 {%- endmacro -%}
 {% macro text(value) %}{{ value | replace("&", "&amp;") | replace("<", "&lt;") | replace(">", "&gt;") }}{% endmacro -%}
+{% set docs = type.value_descriptions | default({}) -%}
+{% macro value_doc(value) %}{% if docs[value] %}{{ m.doc(docs[value]) }}{% else %}/// <summary><c>{{ text(value) }}</c></summary>{% endif %}{% endmacro -%}
 // this file is @generated
 #pragma warning disable CA1707, CA1711, CA1716, CA1720 // identifiers follow the API's own names
 using System.Text.Json.Serialization;
@@ -26,7 +28,7 @@ public readonly partial record struct {{ type_name }}(string Value) : IStringEnu
 {
 {%- for value in type.values %}
 {%- if not loop.first %}{{ "\n" }}{% endif %}
-    /// <summary><c>{{ text(value) }}</c></summary>
+    {{ value_doc(value) }}
     public static {{ type_name }} {{ name(names[loop.index0]) }} { get; } = new({{ value | tojson }});
 {%- endfor %}
 
@@ -39,7 +41,7 @@ public readonly partial record struct {{ type_name }}(string Value) : IStringEnu
     {
 {%- for value in type.values %}
 {%- if not loop.first %}{{ "\n" }}{% endif %}
-        /// <summary><c>{{ text(value) }}</c></summary>
+        {{ value_doc(value) }}
         public const string {{ name(names[loop.index0]) }} = {{ value | tojson }};
 {%- endfor %}
     }

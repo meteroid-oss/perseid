@@ -33,6 +33,7 @@ pub(super) fn normalize(doc: &mut Value, models: &BTreeMap<String, String>) -> R
     upgrade::type_unions(doc);
     let root = doc.clone();
     inline_operation_refs(doc, &root)?;
+    upgrade::each_schema(doc, &mut extensible_enum);
     open_enums(doc);
     nullable_references(doc);
     lower_base_discriminators(doc);
@@ -1299,11 +1300,35 @@ fn tags(
 /// Marks an enum that also allows any other string, such as `anyOf: [string, {enum: [...]}]`.
 pub(crate) const OPEN_ENUM: &str = "x-perseid-open-enum";
 
+/// Zalando's `x-extensible-enum`: the API may add values without notice, so the string enum is
+/// open. It lists the values next to `enum`, or in its place.
+fn extensible_enum(map: &mut Map<String, Value>) {
+    let Some(Value::Array(values)) = map.get("x-extensible-enum") else {
+        return;
+    };
+    let strings = match map.get("type") {
+        None => true,
+        Some(Value::String(t)) => t == "string",
+        Some(Value::Array(types)) => types.iter().all(|t| t == "string" || t == "null"),
+        Some(_) => false,
+    };
+    if !strings || !values.iter().all(Value::is_string) {
+        return;
+    }
+    if !map.contains_key("enum") {
+        let values = Value::Array(values.clone());
+        map.insert("enum".into(), values);
+    }
+    map.insert(OPEN_ENUM.into(), json!(true));
+}
+
 /// The values a schema of strings contributes to an open enum, with their documentation.
 struct Strings {
     /// Known values, empty for a plain string.
     values: Vec<(String, Option<String>)>,
     nullable: bool,
+    /// Other strings are valid too: a plain string, or an open enum.
+    open: bool,
 }
 
 /// What `schema` allows when it only allows strings: a plain string, a string enum, a constant,
@@ -1379,7 +1404,12 @@ fn string_values(schema: &Value, schemas: &Map<String, Value>, depth: usize) -> 
     } else if map.get("type").is_none() {
         return None;
     }
-    Some(Strings { values, nullable })
+    let open = values.is_empty() || map.get(OPEN_ENUM) == Some(&Value::Bool(true));
+    Some(Strings {
+        values,
+        nullable,
+        open,
+    })
 }
 
 /// The `oneOf`/`anyOf` key of a plain union: no discriminator, no properties of its own, and
@@ -1435,7 +1465,7 @@ fn open_enum(map: &mut Map<String, Value>, schemas: &Map<String, Value>) -> bool
         };
         members += 1;
         nullable |= strings.nullable;
-        open |= strings.values.is_empty();
+        open |= strings.open;
         for (value, doc) in strings.values {
             match values.iter_mut().find(|(known, _)| *known == value) {
                 Some(known) => {
@@ -3656,6 +3686,49 @@ mod tests {
                 "x-enum-descriptions": ["Quick", "", "Picks"]
             })
         );
+    }
+
+    #[test]
+    fn extensible_enums_are_open() {
+        let s = schemas_of(json!({
+            "Listed": { "type": "string", "enum": ["a", "b"], "x-extensible-enum": ["a", "b"] },
+            "Alone": { "type": ["string", "null"], "x-extensible-enum": ["a", "b"] },
+            "Counts": { "type": "integer", "enum": [1, 2], "x-extensible-enum": [1, 2] },
+            "Either": { "oneOf": [{ "$ref": "#/components/schemas/Listed" }, { "const": "c" }] }
+        }));
+        let open = |schema: &Value| schema[OPEN_ENUM] == json!(true);
+        assert!(open(&s["Listed"]));
+        assert_eq!(s["Listed"]["enum"], json!(["a", "b"]));
+        assert!(open(&s["Alone"]));
+        assert_eq!(s["Alone"]["enum"], json!(["a", "b"]));
+        assert!(!open(&s["Counts"]));
+        // A union with an open member is open too.
+        assert_eq!(
+            s["Either"],
+            json!({ "type": "string", "enum": ["a", "b", "c"], "x-perseid-open-enum": true })
+        );
+    }
+
+    #[test]
+    fn extensible_enums_are_open_in_properties_and_parameters() {
+        let extensible =
+            json!({ "type": "string", "enum": ["a", "b"], "x-extensible-enum": ["a", "b"] });
+        let doc = normalized(json!({
+            "paths": { "/x": { "get": {
+                "operationId": "op",
+                "parameters": [{ "name": "m", "in": "query", "schema": extensible }],
+                "responses": {}
+            } } },
+            "components": { "schemas": { "Holder": { "type": "object", "properties": {
+                "model": extensible,
+                "models": { "type": "array", "items": extensible }
+            } } } }
+        }));
+        let holder = &doc["components"]["schemas"]["Holder"]["properties"];
+        let param = &doc["paths"]["/x"]["get"]["parameters"][0]["schema"];
+        for schema in [&holder["model"], &holder["models"]["items"], param] {
+            assert_eq!(schema[OPEN_ENUM], json!(true), "{schema}");
+        }
     }
 
     #[test]
