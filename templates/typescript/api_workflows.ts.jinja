@@ -1,5 +1,5 @@
 {% import "docs.jinja" as docs -%}
-{% set _ = set_summary_filename("workflows.test.ts") -%}
+{% set _ = set_summary_filename("workflows.arazzo.test.ts") -%}
 {#- A value of `kind` from the JSON value `v`. -#}
 {% macro typed(arg, v) -%}
     {%- if arg.kind == "list" %}list({{ v }}).map((item) => {{ typed(arg.item, "item") }})
@@ -266,5 +266,6 @@ test({{ w.id | tojson }}, { skip: SKIP }, async () => {
   }
 {%- endif %}
 {%- endfor %}
+  void ctx;
 });
 {%- endfor %}

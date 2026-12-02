@@ -114,6 +114,7 @@ pub(crate) struct Spec<'a> {
 ///   for the value of an expression, `{"$concat": [...]}` for text interpolating some.
 pub(crate) fn compile(documents: &[Document], spec: &Spec) -> Result<Value> {
     let mut workflows = Vec::new();
+    let mut errors = Vec::new();
     let mut ids = BTreeMap::new();
     for doc in documents {
         let mut sources = Sources::new(doc, spec)?;
@@ -132,9 +133,13 @@ pub(crate) fn compile(documents: &[Document], spec: &Spec) -> Result<Value> {
             if let Some(other) = ids.insert(id.to_owned(), doc.path.clone()) {
                 bail!("{at}: `{id}` is also the id of a workflow of {other}");
             }
-            workflows.push(self::workflow(workflow, &mut sources, spec, &at)?);
+            match self::workflow(workflow, &mut sources, spec, &at) {
+                Ok(workflow) => workflows.push(workflow),
+                Err(error) => errors.push(format!("{error:#}")),
+            }
         }
     }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
     let http = workflows
         .iter()
         .flat_map(|w| array(&w["steps"]))
@@ -281,7 +286,7 @@ fn workflow(workflow: &Value, sources: &mut Sources, spec: &Spec, at: &At) -> Re
         at,
     )?;
     let mut scope = Scope::default();
-    let inputs = inputs(&workflow["inputs"], at)?;
+    let inputs = inputs(&workflow["inputs"], &sources.doc.value, at)?;
     scope.inputs = (inputs.iter())
         .filter_map(|i| i["name"].as_str().map(str::to_owned))
         .collect();
@@ -334,25 +339,38 @@ fn workflow(workflow: &Value, sources: &mut Sources, spec: &Spec, at: &At) -> Re
     }))
 }
 
-/// The properties of the `inputs` schema, each with the value a test gives it.
-fn inputs(schema: &Value, at: &At) -> Result<Vec<Value>> {
+/// The properties of the `inputs` schema, inline or in the `components.inputs` of `doc`, each
+/// with the value a test gives it.
+fn inputs(schema: &Value, doc: &Value, at: &At) -> Result<Vec<Value>> {
     if schema.is_null() {
         return Ok(vec![]);
     }
-    ensure!(
-        schema.get("$ref").is_none(),
-        "{at}: `inputs` is a `$ref`, which workflows do not follow: write the schema inline"
-    );
+    let schema = match schema.get("$ref") {
+        None => schema,
+        Some(reference) => {
+            let name = (reference.as_str())
+                .and_then(|r| r.strip_prefix("#/components/inputs/"))
+                .with_context(|| {
+                    format!("{at}: `inputs` is {reference}, not a `#/components/inputs/<name>`")
+                })?;
+            let found = &doc["components"]["inputs"][name];
+            ensure!(!found.is_null(), "{at}: no `components.inputs.{name}`");
+            found
+        }
+    };
     let mut inputs = Vec::new();
     for (name, property) in schema["properties"].as_object().into_iter().flatten() {
         let example =
             (property.get("examples").and_then(|e| e.get(0))).or_else(|| property.get("example"));
         let input = match property.get("default").or(example) {
             Some(value) => json!({ "name": name, "value": value }),
-            None if property["type"].as_str().unwrap_or("string") == "string" => {
+            None if property["type"].as_str().unwrap_or("string") == "string"
+                && property.get("format").is_none()
+                && property.get("enum").is_none() =>
+            {
                 json!({ "name": name, "unique": true })
             }
-            None => json!({ "name": name, "missing": "has no default, and is not a string" }),
+            None => json!({ "name": name, "missing": "has no default, and is not a plain string" }),
         };
         inputs.push(input);
     }
@@ -441,25 +459,39 @@ fn step(step: &Value, sources: &mut Sources, spec: &Spec, scope: &Scope, at: &At
         true => json!({ "sdk": sdk_call(id, params, body, spec, at)? }),
         false => json!({ "http": http_call(sources.document(&source)?, id, params, body, at)? }),
     };
-    let response = match compiled.get("sdk") {
-        Some(sdk) => sdk["response"]["kind"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
-        None => "json".to_owned(),
-    };
-    let json_body = |what: &str| -> Result<()> {
+    // The types of the JSON bodies the operation answers with: success, then errors.
+    let bodies =
+        (compiled.get_mut("sdk")).and_then(|sdk| sdk["response"].as_object_mut()?.remove("bodies"));
+    let types = serde_json::to_value(&spec.api.types)?;
+    let json_body = |what: &str, pointer: &str| -> Result<()> {
+        let Some(bodies) = &bodies else {
+            return Ok(());
+        };
         ensure!(
-            !matches!(response.as_str(), "opaque" | "none"),
+            !array(bodies).is_empty(),
             "{at}: {what} reads the response body, which `{id}` does not answer with JSON"
         );
-        Ok(())
+        let tokens: Vec<String> = (pointer.split('/').skip(1))
+            .map(|t| t.replace("~1", "/").replace("~0", "~"))
+            .collect();
+        let reasons: Vec<String> = (array(bodies).iter())
+            .filter_map(|ty| walk(&types, ty, &tokens, "").err())
+            .collect();
+        match reasons.first() {
+            Some(reason) if reasons.len() == array(bodies).len() => {
+                bail!("{at}: {what} reads `{pointer}`, which no response of `{id}` has: {reason}")
+            }
+            _ => Ok(()),
+        }
     };
     let mut success = Vec::new();
     for criterion in array(&step["successCriteria"]) {
         let criterion = self::criterion(criterion, at)?;
         if criterion["subject"] == "body" {
-            json_body("a success criterion")?;
+            json_body(
+                "a success criterion",
+                criterion["pointer"].as_str().unwrap_or_default(),
+            )?;
         }
         success.push(criterion);
     }
@@ -470,7 +502,7 @@ fn step(step: &Value, sources: &mut Sources, spec: &Spec, scope: &Scope, at: &At
             "$statusCode" => json!({ "name": name, "subject": "status" }),
             _ => match body_pointer(source) {
                 Some(pointer) => {
-                    json_body(&format!("output `{name}`"))?;
+                    json_body(&format!("output `{name}`"), &pointer)?;
                     json!({ "name": name, "subject": "body", "pointer": pointer })
                 }
                 None => bail!(
@@ -673,6 +705,22 @@ fn sdk_call(
     };
     let mut response = response;
     response["paginated"] = op["pagination"].is_object().into();
+    let mut bodies = Vec::new();
+    match response["kind"].as_str() {
+        Some("model") => bodies.push(json!({ "id": "SchemaRef", "name": response["schema"] })),
+        Some("list") => bodies.push(json!({ "id": "List",
+            "inner": { "id": "SchemaRef", "name": response["schema"] } })),
+        Some("json") => bodies.push(op["response_body_json_type"].clone()),
+        _ => {}
+    }
+    for schema in op["errors"]
+        .as_object()
+        .into_iter()
+        .flat_map(|e| e.values())
+    {
+        bodies.push(json!({ "id": "SchemaRef", "name": schema }));
+    }
+    response["bodies"] = bodies.into();
     Ok(json!({
         "operation_id": id,
         "resource": resource.name,
@@ -684,6 +732,44 @@ fn sdk_call(
         "body": body,
         "response": response,
     }))
+}
+
+/// Fails unless the JSON pointer `tokens` can point into a value of type `ty`, `at` being the
+/// pointer to it.
+fn walk(types: &Value, ty: &Value, tokens: &[String], at: &str) -> Result<(), String> {
+    let Some((token, rest)) = tokens.split_first() else {
+        return Ok(());
+    };
+    let next = format!("{at}/{token}");
+    match ty["id"].as_str().unwrap_or_default() {
+        "List" | "Set" => match token.parse::<usize>() {
+            Ok(_) => walk(types, &ty["inner"], rest, &next),
+            Err(_) => Err(format!("`{at}` is a list, and `{token}` no index")),
+        },
+        "Map" => walk(types, &ty["value_ty"], rest, &next),
+        "Nullable" => walk(types, &ty["inner"], rest, at),
+        "SchemaRef" => {
+            let name = ty["name"].as_str().unwrap_or_default();
+            let schema = &types[name];
+            match schema["kind"].as_str().unwrap_or_default() {
+                "struct" => {
+                    let field = array(&schema["fields"])
+                        .iter()
+                        .find(|f| f["name"] == token.as_str());
+                    match (field, &schema["additional_properties"]) {
+                        (Some(field), _) => walk(types, &field["type"], rest, &next),
+                        (None, extra) if extra.is_object() => walk(types, extra, rest, &next),
+                        (None, _) => Err(format!("`{at}` ({name}) has no property `{token}`")),
+                    }
+                }
+                "alias" => walk(types, &schema["target"], tokens, at),
+                "struct_enum" => Ok(()),
+                _ => Err(format!("`{at}` ({name}) has no property `{token}`")),
+            }
+        }
+        "JsonObject" | "Union" | "" => Ok(()),
+        scalar => Err(format!("`{at}` is a {scalar}, it has no `{token}`")),
+    }
 }
 
 /// `{kind, schema?, int64?, item?}` of a parameter of type `ty`, when workflows can send it:

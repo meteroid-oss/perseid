@@ -82,9 +82,17 @@ fn the_fixture_compiles() {
         .iter()
         .map(|w| w["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["customerLifecycle", "exportPolling", "testEndpoint"]);
+    assert_eq!(
+        ids,
+        [
+            "credentials",
+            "customerLifecycle",
+            "exportPolling",
+            "testEndpoint"
+        ]
+    );
 
-    let lifecycle = &workflows[0];
+    let lifecycle = &workflows[1];
     assert_eq!(
         lifecycle["inputs"],
         json!([{ "name": "alias", "unique": true }, { "name": "name", "value": "Ada Lovelace" }])
@@ -129,14 +137,14 @@ fn the_fixture_compiles() {
         json!([{ "name": "customer", "value": { "$expr": "steps.create.outputs.id" } }])
     );
 
-    let poll = &workflows[1]["steps"][2];
+    let poll = &workflows[2]["steps"][2];
     assert_eq!(poll["retry"], json!({ "after_ms": 100, "limit": 10 }));
     assert_eq!(
-        workflows[1]["steps"][1]["sdk"]["header_args"][0]["name"],
+        workflows[2]["steps"][1]["sdk"]["header_args"][0]["name"],
         "Idempotency-Key"
     );
 
-    let complete = &workflows[2]["steps"][2]["http"];
+    let complete = &workflows[3]["steps"][2]["http"];
     assert_eq!(complete["method"], "POST");
     assert_eq!(complete["path"], "/testing/exports/{export_id}/complete");
     assert_eq!(
@@ -173,7 +181,7 @@ fn unused_inputs_need_no_value() {
         parameters: [{ name: limit, in: query, value: $inputs.count }]"#;
     assert_eq!(
         error(steps),
-        "t.arazzo.yaml: workflow `flow`: input `count` has no default, and is not a string: give it a `default`"
+        "t.arazzo.yaml: workflow `flow`: input `count` has no default, and is not a plain string: give it a `default`"
     );
 }
 
@@ -254,8 +262,16 @@ fn what_is_not_supported_is_named_with_its_workflow_and_step() {
             "`$inputs.missing` reads an input that `inputs` does not declare (only top-level inputs can be read)",
         ),
         (
-            "operationId: deleteCustomer\n        parameters: [{ name: customer_id, in: path, value: c }]\n        outputs: { m: $response.body#/message }",
-            "output `m` reads the response body, which `deleteCustomer` does not answer with JSON",
+            "operationId: deleteCustomer\n        parameters: [{ name: customer_id, in: path, value: c }]\n        outputs: { m: $response.body#/reason }",
+            "output `m` reads `/reason`, which no response of `deleteCustomer` has: `` (Error) has no property `reason`",
+        ),
+        (
+            "operationId: listCustomers\n        successCriteria: [{ condition: $response.body#/data/length == 0 }]",
+            "a success criterion reads `/data/length`, which no response of `listCustomers` has: `/data` is a list, and `length` no index",
+        ),
+        (
+            "operationId: listCustomers\n        outputs: { c: $response.body#/data/0/currency/code }",
+            "output `c` reads `/data/0/currency/code`, which no response of `listCustomers` has: `/data/0/currency` (Currency) has no property `code`",
         ),
         (
             "operationId: refund",

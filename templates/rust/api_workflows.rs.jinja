@@ -1,5 +1,5 @@
 {% import "docs.jinja" as docs -%}
-{% set _ = set_summary_filename("workflows.rs") -%}
+{% set _ = set_summary_filename("arazzo_workflows.rs") -%}
 {#- A Rust string literal of `s`, raw when it can be. -#}
 {% macro text(s) %}{% if "\"#" in s or "\n" in s or "\r" in s %}{{ s | rust_str }}{% else %}r#"{{ s }}"#{% endif %}{% endmacro -%}
 {% macro value(v) %}wf_resolve({{ text(v | tojson) }}, &ctx){% endmacro -%}
@@ -8,7 +8,7 @@
 // this file is @generated
 //! The Arazzo workflows of perseid.toml, run against the server at `{{ sdk.env_prefix }}_TEST_BASE_URL`
 //! with the API key `{{ sdk.env_prefix }}_TEST_API_KEY`. Skipped unless both are set.
-#![allow(deprecated, dead_code, clippy::all, unused_variables, unused_assignments)]
+#![allow(deprecated, dead_code, clippy::all, unused_mut, unused_variables, unused_assignments)]
 
 use std::collections::BTreeMap;
 use std::time::Duration;

@@ -1,5 +1,5 @@
 {% import "docs.jinja" as docs -%}
-{% set _ = set_summary_filename("test_workflows.py") -%}
+{% set _ = set_summary_filename("test_arazzo_workflows.py") -%}
 {#- A value of `kind` from the JSON value `v`. -#}
 {% macro typed(arg, v) -%}
     {%- if arg.kind == "list" %}[{{ typed(arg.item, "item") }} for item in _list({{ v }})]
@@ -195,7 +195,7 @@ def _unique(name: str) -> str:
     BASE_URL and API_KEY,
     "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows",
 )
-class WorkflowsTest(unittest.TestCase):
+class ArazzoWorkflowsTest(unittest.TestCase):
 {%- for w in workflows.workflows %}
 
     def test_{{ w.id | ident("snake", "python") }}(self) -> None:
@@ -253,4 +253,5 @@ class WorkflowsTest(unittest.TestCase):
         ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}status{% else %}_pointer(body, {{ o.pointer | tojson }}){% endif %}
 {%- endfor %}
 {%- endfor %}
+        _ = ctx
 {%- endfor %}

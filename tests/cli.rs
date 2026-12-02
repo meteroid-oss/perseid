@@ -778,17 +778,17 @@ fn arazzo_workflows_become_tests_of_every_sdk() {
         )
     });
     let tests = [
-        "rust/tests/workflows.rs",
-        "typescript/tests/api/workflows.test.ts",
-        "python/tests/test_workflows.py",
-        "go/workflows_test.go",
-        "java/src/test/java/com/shop/api/WorkflowsTest.java",
-        "csharp/Shop.Tests/WorkflowsTests.cs",
+        "rust/tests/arazzo_workflows.rs",
+        "typescript/tests/api/workflows.arazzo.test.ts",
+        "python/tests/test_arazzo_workflows.py",
+        "go/arazzo_workflows_test.go",
+        "java/src/test/java/com/shop/api/ArazzoWorkflowsTest.java",
+        "csharp/Shop.Tests/ArazzoWorkflowsTests.cs",
     ];
     let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
     assert!(ok, "{out}");
     for test in tests {
-        let text = fs::read_to_string(dir.path().join(test)).unwrap();
+        let text = fs::read_to_string(dir.path().join(test)).expect(test);
         assert!(text.contains("SHOP_TEST_BASE_URL"), "{test}");
     }
 

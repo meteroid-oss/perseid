@@ -1,6 +1,6 @@
 {% from "types/macros.go.jinja" import go_export -%}
 {% import "docs.jinja" as docs -%}
-{% set _ = set_summary_filename("workflows_test.go") -%}
+{% set _ = set_summary_filename("arazzo_workflows_test.go") -%}
 {#- A Go string literal of `s`, raw when it can be. -#}
 {% macro text(s) %}{% if "`" in s or "\n" in s or "\r" in s %}{{ s | tojson }}{% else %}`{{ s }}`{% endif %}{% endmacro -%}
 {% macro value(v) %}wfResolve(t, {{ text(v | tojson) }}, ctx){% endmacro -%}
@@ -266,6 +266,7 @@ func wfSDKCall(t *testing.T, method any, args []any, options map[string]any, pag
 func wfHTTPCall(t *testing.T, method, path string, query, headers [][2]any, body any) (int, any) {
 	t.Helper()
 	apiKey := os.Getenv("{{ sdk.env_prefix }}_TEST_API_KEY")
+	_ = apiKey
 	target, err := url.Parse(strings.TrimRight(os.Getenv("{{ sdk.env_prefix }}_TEST_BASE_URL"), "/") + path)
 	if err != nil {
 		t.Fatal(err)
@@ -349,7 +350,7 @@ var _ = []any{bytes.NewReader, io.ReadAll, url.Parse, time.Second}
 // {{ w.summary | replace("\n", " ") }}
 {%- else %}
 {% endif %}
-func TestWorkflow_{{ go_export(w.id) }}(t *testing.T) {
+func TestArazzo_{{ go_export(w.id) }}(t *testing.T) {
 	client := wfClient(t)
 	ctx := wfContext{}
 	var status int
@@ -382,6 +383,6 @@ func TestWorkflow_{{ go_export(w.id) }}(t *testing.T) {
 	ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}status{% else %}wfPointer(body, {{ o.pointer | tojson }}){% endif %}
 {%- endfor %}
 {%- endfor %}
-	_, _ = status, body
+	_, _, _ = status, body, ctx
 }
 {%- endfor %}

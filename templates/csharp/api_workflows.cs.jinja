@@ -1,6 +1,6 @@
 {% import "macros.cs.jinja" as m -%}
 {% import "docs.jinja" as docs -%}
-{% set _ = set_summary_filename("WorkflowsTests.cs") -%}
+{% set _ = set_summary_filename("ArazzoWorkflowsTests.cs") -%}
 {% macro value(v) %}Resolve({{ v | tojson | tojson }}, ctx){% endmacro -%}
 // this file is @generated
 #pragma warning disable CS0612, CS0618 // the API may deprecate operations
@@ -20,11 +20,11 @@ using Xunit;
 namespace {{ sdk.package_name }}.Tests;
 
 /// <summary>A test that runs only when {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY are set.</summary>
-public sealed class WorkflowFactAttribute : FactAttribute
+public sealed class ArazzoFactAttribute : FactAttribute
 {
-    public WorkflowFactAttribute()
+    public ArazzoFactAttribute()
     {
-        if (string.IsNullOrEmpty(WorkflowsTests.BaseUrl) || string.IsNullOrEmpty(WorkflowsTests.ApiKey))
+        if (string.IsNullOrEmpty(ArazzoWorkflowsTests.BaseUrl) || string.IsNullOrEmpty(ArazzoWorkflowsTests.ApiKey))
         {
             Skip = "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows";
         }
@@ -35,7 +35,7 @@ public sealed class WorkflowFactAttribute : FactAttribute
 /// The Arazzo workflows of perseid.toml, run against the server at {{ sdk.env_prefix }}_TEST_BASE_URL with the
 /// API key {{ sdk.env_prefix }}_TEST_API_KEY.
 /// </summary>
-public class WorkflowsTests
+public class ArazzoWorkflowsTests
 {
     internal static readonly string? BaseUrl = Environment.GetEnvironmentVariable("{{ sdk.env_prefix }}_TEST_BASE_URL");
     internal static readonly string? ApiKey = Environment.GetEnvironmentVariable("{{ sdk.env_prefix }}_TEST_API_KEY");
@@ -275,7 +275,7 @@ public class WorkflowsTests
     /// <summary>{{ w.summary | replace("&", "&amp;") | replace("<", "&lt;") | replace(">", "&gt;") }}</summary>
 {%- else %}
 {% endif %}
-    [WorkflowFact]
+    [ArazzoFact]
     public async Task {{ w.id | to_upper_camel_case }}()
     {
         using var client = NewClient();

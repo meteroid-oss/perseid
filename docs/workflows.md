@@ -20,7 +20,8 @@ ACME_TEST_BASE_URL=https://sandbox.acme.com ACME_TEST_API_KEY=sk_test_... npm te
 - They are separate from the SDK's own `<ENV_PREFIX>_API_KEY`, so that running the tests never
   sends a workflow to a server by accident.
 - They come with the [generated tests](languages.md#tests): `tests = false` leaves them out.
-- Generation fails on anything outside the subset below, naming the file, workflow and step.
+- Generation fails on anything outside the subset below, naming the file, workflow and step, for
+  every workflow at once.
 
 ## An example
 
@@ -73,16 +74,17 @@ workflows:
 | `parameters` | `in: path`, `query` and `header`, of scalar, enum or list-of-scalar types |
 | `requestBody` | A JSON `payload`. A named object schema for operations of the spec |
 | Values | Literal JSON. `$inputs.<name>` and `$steps.<id>.outputs.<name>` replace any scalar, whole or inside text: `"ref-{$inputs.alias}"` |
-| `inputs` | A schema of `properties`, each given its `default` or first example; a string without one is made unique on each run |
-| `outputs` | `$statusCode`, `$response.body`, `$response.body#/<json-pointer>` |
+| `inputs` | A schema of `properties`, inline or a `$ref` to `#/components/inputs/<name>`. Each takes its `default` or first example; a plain string without one (no `format` nor `enum`) is made unique on each run |
+| `outputs` | `$statusCode`, `$response.body`, `$response.body#/<json-pointer>`. A pointer must fit the schema of a response the operation declares, success or error |
 | `successCriteria` | `simple` conditions: `$statusCode == 201`, `$response.body#/<json-pointer> <op> <literal>` with `==`, `!=`, and `<`, `<=`, `>`, `>=` for numbers. Literals are JSON, or text in single quotes |
 | `onFailure` | One `retry` action: `retryAfter` seconds (0 by default), `retryLimit` retries (1 by default) |
 | Workflow `outputs` | Checked, not used by the tests |
 
 Anything else fails generation: `operationPath`, `workflowId` and `dependsOn`, `onSuccess`, `goto`
-and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criteria,
-`$response.header`, `$url` and other expressions, workflow `parameters`, `reference`s to
-`components`, cookie parameters, non-JSON bodies, and operations the SDK leaves out with `exclude`, `only` or
+and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criteria, `||` and `&&`,
+an expression on the right of a criterion, `$response.header`, `$url` and other expressions,
+pointer extensions such as `/length`, workflow `parameters`, `components` other than `inputs`, cookie
+parameters, non-JSON bodies, and operations the SDK leaves out with `exclude`, `only` or
 `x-internal`.
 
 ## How a step runs
@@ -103,9 +105,9 @@ and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criter
 
 | Language | Test |
 |---|---|
-| Rust | `tests/workflows.rs` |
-| TypeScript | `tests/api/workflows.test.ts` |
-| Python | `tests/test_workflows.py` |
-| Go | `workflows_test.go`, `TestWorkflow_<Id>` |
-| Java | `src/test/java/.../api/WorkflowsTest.java` |
-| C# | `Acme.Tests/WorkflowsTests.cs` |
+| Rust | `tests/arazzo_workflows.rs` |
+| TypeScript | `tests/api/workflows.arazzo.test.ts` |
+| Python | `tests/test_arazzo_workflows.py` |
+| Go | `arazzo_workflows_test.go`, `TestArazzo_<Id>` |
+| Java | `src/test/java/.../api/ArazzoWorkflowsTest.java` |
+| C# | `Acme.Tests/ArazzoWorkflowsTests.cs` |

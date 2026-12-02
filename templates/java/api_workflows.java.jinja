@@ -1,5 +1,5 @@
 {% import "docs.jinja" as docs -%}
-{% set _ = set_summary_filename("WorkflowsTest.java") -%}
+{% set _ = set_summary_filename("ArazzoWorkflowsTest.java") -%}
 {% macro value(v) %}resolve({{ v | tojson | tojson }}, ctx){% endmacro -%}
 // this file is @generated
 package {{ sdk.java_package }}.api;
@@ -41,7 +41,7 @@ import org.junit.jupiter.api.Test;
  * The Arazzo workflows of perseid.toml, run against the server at {@code {{ sdk.env_prefix }}_TEST_BASE_URL}
  * with the API key {@code {{ sdk.env_prefix }}_TEST_API_KEY}. Skipped unless both are set.
  */
-class WorkflowsTest {
+class ArazzoWorkflowsTest {
     private static final String BASE_URL = System.getenv("{{ sdk.env_prefix }}_TEST_BASE_URL");
     private static final String API_KEY = System.getenv("{{ sdk.env_prefix }}_TEST_API_KEY");
     private static final ObjectMapper JSON = Utils.getObjectMapper();

@@ -15,10 +15,10 @@ SHOP_TEST_BASE_URL=$(cat "$url")
 SHOP_TEST_API_KEY=test-key
 export SHOP_TEST_BASE_URL SHOP_TEST_API_KEY
 case $lang in
-  typescript) npx tsc -p tsconfig.test.json && cd dist-test && node --test tests/api/workflows.test.js ;;
-  python) uv run python -m unittest tests.test_workflows -v ;;
-  go) go test -run 'TestWorkflow' -count=1 -v . ;;
-  rust) cargo test --test workflows ;;
-  java) gradle --no-daemon -q --max-workers=1 test --tests '*WorkflowsTest' ;;
-  csharp) dotnet test --filter 'FullyQualifiedName~WorkflowsTests' ;;
+  typescript) npx tsc -p tsconfig.test.json && cd dist-test && node --test tests/api/workflows.arazzo.test.js ;;
+  python) uv run python -m unittest tests.test_arazzo_workflows -v ;;
+  go) go test -run 'TestArazzo' -count=1 -v . ;;
+  rust) cargo test --test arazzo_workflows ;;
+  java) gradle --no-daemon -q --max-workers=1 test --tests '*ArazzoWorkflowsTest' ;;
+  csharp) dotnet test --filter 'FullyQualifiedName~ArazzoWorkflowsTests' ;;
 esac

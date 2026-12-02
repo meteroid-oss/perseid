@@ -10,6 +10,14 @@ sourceDescriptions:
     url: ./testing.yaml
     type: openapi
 workflows:
+  - workflowId: credentials
+    summary: The key authenticates.
+    steps:
+      - stepId: list
+        operationId: listCustomers
+        parameters: [{ name: limit, in: query, value: 1 }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+
   - workflowId: customerLifecycle
     summary: Create a customer, find it, delete it.
     inputs:
