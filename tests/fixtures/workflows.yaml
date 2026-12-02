@@ -1,0 +1,140 @@
+openapi: 3.1.0
+info:
+  title: Shop
+  version: 1.0.0
+  description: The API of tests/fixtures/workflows/*.arazzo.yaml, which tests/workflows/mock_server.py serves.
+servers:
+  - url: https://api.shop.example
+security:
+  - ApiKey: []
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+  schemas:
+    Currency:
+      type: string
+      enum: [EUR, USD]
+    CustomerCreate:
+      type: object
+      required: [name, alias, currency]
+      properties:
+        name: { type: string }
+        alias: { type: string }
+        currency: { $ref: "#/components/schemas/Currency" }
+        tags: { type: array, items: { type: string } }
+    Customer:
+      type: object
+      required: [id, name, alias, currency, balance, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        alias: { type: string }
+        currency: { $ref: "#/components/schemas/Currency" }
+        balance: { type: integer, format: int64 }
+        tags: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+    CustomerList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Customer" }
+    Export:
+      type: object
+      required: [id, customer_id, status]
+      properties:
+        id: { type: string }
+        customer_id: { type: string }
+        status:
+          type: string
+          enum: [pending, done]
+        rows: { type: integer }
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+  responses:
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+paths:
+  /customers:
+    post:
+      operationId: createCustomer
+      tags: [customers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomerCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+    get:
+      operationId: listCustomers
+      tags: [customers]
+      parameters:
+        - { name: alias, in: query, schema: { type: string } }
+        - { name: currency, in: query, schema: { $ref: "#/components/schemas/Currency" } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomerList" }
+  /customers/{customer_id}:
+    parameters:
+      - { name: customer_id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getCustomer
+      tags: [customers]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteCustomer
+      tags: [customers]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /customers/{customer_id}/exports:
+    post:
+      operationId: createExport
+      tags: [exports]
+      parameters:
+        - { name: customer_id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, schema: { type: string } }
+      responses:
+        "202":
+          description: Accepted, done after a few reads
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Export" }
+  /exports/{export_id}:
+    get:
+      operationId: getExport
+      tags: [exports]
+      parameters:
+        - { name: export_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Export" }
+        "404": { $ref: "#/components/responses/NotFound" }

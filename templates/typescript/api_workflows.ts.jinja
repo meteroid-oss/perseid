@@ -1,0 +1,270 @@
+{% import "docs.jinja" as docs -%}
+{% set _ = set_summary_filename("workflows.test.ts") -%}
+{#- A value of `kind` from the JSON value `v`. -#}
+{% macro typed(arg, v) -%}
+    {%- if arg.kind == "list" %}list({{ v }}).map((item) => {{ typed(arg.item, "item") }})
+    {%- elif arg.kind == "integer" and arg.int64 and sdk.int64 == "bigint" %}BigInt(num({{ v }}))
+    {%- elif arg.kind == "integer" and arg.int64 and sdk.int64 == "string" %}String(num({{ v }}))
+    {%- elif arg.kind in ["integer", "number"] %}num({{ v }})
+    {%- elif arg.kind == "boolean" %}bool({{ v }})
+    {%- elif arg.kind == "datetime" %}new Date(str({{ v }}))
+    {%- elif arg.kind == "enum" %}str({{ v }}) as never
+    {%- else %}str({{ v }}){% endif -%}
+{%- endmacro -%}
+{% macro value(v) %}resolve({{ v | tojson }}, ctx){% endmacro -%}
+{#- The JSON of the decoded response `data` of `response`, encoded by the SDK. -#}
+{% macro encoded(response) -%}
+    {%- set codec = (response.schema | to_upper_camel_case) ~ "Serializer" if response.schema else "" -%}
+    {%- if response.paginated %}{% set data = "data.body" %}{% else %}{% set data = "data" %}{% endif -%}
+    {%- if response.kind == "model" %}{{ data }} === undefined || {{ data }} === null ? null : {{ codec }}.serialize({{ data }})
+    {%- elif response.kind == "list" %}{{ data }}.map((item) => {{ codec }}.serialize(item))
+    {%- elif response.kind == "json" %}{{ data }}
+    {%- else %}undefined{% endif -%}
+{%- endmacro -%}
+{% set codecs = namespace(list=[]) -%}
+{% for w in workflows.workflows %}{% for s in w.steps if s.sdk %}
+{%- for schema in [s.sdk.response.schema, s.sdk.body.schema if s.sdk.body else none] if schema %}{% set codecs.list = codecs.list + [schema] %}{% endfor %}
+{%- endfor %}{% endfor -%}
+// this file is @generated
+// The Arazzo workflows of perseid.toml, run against the server at {{ sdk.env_prefix }}_TEST_BASE_URL
+// with the API key {{ sdk.env_prefix }}_TEST_API_KEY. Skipped unless both are set.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
+import { APIError, {{ sdk.client_name }}, parseJson, stringifyJson } from "../../src/index.js";
+{% for schema in codecs.list | unique | sort -%}
+import { {{ schema | to_upper_camel_case }}Serializer } from "../../src/models/{{ schema | to_lower_camel_case }}.js";
+{% endfor %}
+const BASE_URL = process.env["{{ sdk.env_prefix }}_TEST_BASE_URL"];
+const API_KEY = process.env["{{ sdk.env_prefix }}_TEST_API_KEY"];
+const SKIP =
+  BASE_URL && API_KEY ? false : "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows";
+
+type Json = unknown;
+/** The values expressions read: `inputs.<name>` and `steps.<id>.outputs.<name>`. */
+type Context = Record<string, Json>;
+/** `[subject, pointer, operator, value]` of a success criterion. */
+type Criterion = ["status" | "body", string, string, Json];
+
+/** A template of the workflow with the values of its expressions. */
+export function resolve(template: Json, ctx: Context): Json {
+  if (Array.isArray(template)) {
+    return template.map((item) => resolve(item, ctx));
+  }
+  if (typeof template !== "object" || template === null) {
+    return template;
+  }
+  const object = template as Record<string, Json>;
+  if (typeof object["$expr"] === "string") {
+    assert.ok(object["$expr"] in ctx, `\`${object["$expr"]}\` has no value`);
+    return ctx[object["$expr"]];
+  }
+  if (Array.isArray(object["$concat"])) {
+    return object["$concat"].map((part) => text(resolve(part, ctx))).join("");
+  }
+  return Object.fromEntries(Object.entries(object).map(([k, v]) => [k, resolve(v, ctx)]));
+}
+
+export function text(value: Json): string {
+  return typeof value === "string" ? value : stringifyJson(value);
+}
+
+export function str(value: Json): string {
+  assert.ok(["string", "number", "bigint", "boolean"].includes(typeof value), `${text(value)} is not text`);
+  return String(value);
+}
+
+export function num(value: Json): number {
+  const n = typeof value === "string" ? Number(value) : value;
+  assert.ok(typeof n === "number" || typeof n === "bigint", `${text(value)} is not a number`);
+  return Number(n);
+}
+
+export function bool(value: Json): boolean {
+  assert.ok(typeof value === "boolean", `${text(value)} is not a boolean`);
+  return value;
+}
+
+export function list(value: Json): Json[] {
+  assert.ok(Array.isArray(value), `${text(value)} is not a list`);
+  return value;
+}
+
+/** The value at the JSON pointer `pointer` of `json`, `undefined` when there is none. */
+export function pointer(json: Json, pointer: string): Json {
+  let value = json;
+  for (const token of pointer.split("/").slice(1)) {
+    const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (Array.isArray(value) && /^\d+$/.test(key)) {
+      value = value[Number(key)];
+    } else if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      value = (value as Record<string, Json>)[key];
+    } else {
+      return undefined;
+    }
+  }
+  return value;
+}
+
+/** JSON with every number a `number`, as JSON compares them. */
+export function plain(value: Json): Json {
+  return typeof value === "bigint" ? Number(value) : parseJson(stringifyJson(value ?? null));
+}
+
+/** Why the response fails `criteria`, or `undefined`. Without criteria, it needs a 2xx status. */
+export function failure(status: number, body: Json, criteria: Criterion[]): string | undefined {
+  if (criteria.length === 0) {
+    return status >= 200 && status < 300 ? undefined : `status ${status}: ${text(body)}`;
+  }
+  for (const [subject, at, op, expected] of criteria) {
+    const found = subject === "status" ? status : plain(pointer(body, at));
+    const ok =
+      op === "==" ? isDeepStrictEqual(found, expected)
+      : op === "!=" ? !isDeepStrictEqual(found, expected)
+      : typeof found !== "number" ? false
+      : op === "<" ? found < Number(expected)
+      : op === "<=" ? found <= Number(expected)
+      : op === ">" ? found > Number(expected)
+      : found >= Number(expected);
+    if (!ok) {
+      const what = subject === "status" ? "$statusCode" : `$response.body#${at}`;
+      return `${what} is ${text(found)}, not ${op} ${text(expected)} (status ${status}, body ${text(body)})`;
+    }
+  }
+  return undefined;
+}
+
+/** The status and JSON body of `call`, an SDK call, also when it fails with an API error. */
+export async function sdkCall(call: () => Promise<[number, Json]>): Promise<[number, Json]> {
+  try {
+    return await call();
+  } catch (error) {
+    if (!(error instanceof APIError)) {
+      throw error;
+    }
+    let body: Json;
+    try {
+      body = parseJson(error.body);
+    } catch {
+      body = error.body;
+    }
+    return [error.status, body];
+  }
+}
+
+/** A call of an operation the SDK leaves out, with the SDK's base URL and credentials. */
+export async function httpCall(
+  method: string,
+  path: string,
+  query: [string, Json][],
+  headers: [string, Json][],
+  body: Json
+): Promise<[number, Json]> {
+  const url = new URL(BASE_URL!.replace(/\/+$/, "") + path);
+  for (const [name, value] of query) {
+    url.searchParams.append(name, text(value));
+  }
+  const sent = new Headers(headers.map(([name, value]): [string, string] => [name, text(value)]));
+{%- set auth = workflows.http_auth %}
+{%- if auth and auth.in == "query" %}
+  url.searchParams.append({{ auth.name | tojson }}, API_KEY!);
+{%- elif auth and auth.in == "cookie" %}
+  sent.append("cookie", `{{ auth.name }}=${encodeURIComponent(API_KEY!)}`);
+{%- elif auth %}
+  sent.set({{ auth.name | tojson }}, `{{ auth.prefix }}${API_KEY}`);
+{%- endif %}
+  const init: RequestInit = { method, headers: sent };
+  if (body !== undefined) {
+    sent.set("content-type", "application/json");
+    init.body = stringifyJson(body);
+  }
+  const response = await fetch(url, init);
+  const content = await response.text();
+  try {
+    return [response.status, content === "" ? undefined : parseJson(content)];
+  } catch {
+    return [response.status, content];
+  }
+}
+
+/** Runs `call` until its response meets `criteria`, `limit` more times at most. */
+export async function step(
+  id: string,
+  call: () => Promise<[number, Json]>,
+  criteria: Criterion[],
+  retry: { afterMs: number; limit: number }
+): Promise<[number, Json]> {
+  for (let attempt = 0; ; attempt++) {
+    const [status, body] = await call();
+    const reason = failure(status, body, criteria);
+    if (reason === undefined) {
+      return [status, body];
+    }
+    if (attempt >= retry.limit) {
+      assert.fail(`step ${id}: ${reason}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, retry.afterMs));
+  }
+}
+
+export function unique(name: string): string {
+  return `${name}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+{% for w in workflows.workflows %}
+
+test({{ w.id | tojson }}, { skip: SKIP }, async () => {
+  const client = new {{ sdk.client_name }}({ apiKey: API_KEY!, baseURL: BASE_URL! });
+  const ctx: Context = {};
+{%- for input in w.inputs %}
+  ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}unique({{ input.name | tojson }}){% else %}{{ input.value | tojson }}{% endif %};
+{%- endfor %}
+{%- for s in w.steps %}
+  {% if s.outputs %}{
+    const [status, body] = {% endif %}await step(
+      {{ s.id | tojson }},
+{%- if s.sdk %}
+{%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
+{%- set op = resource.operations[s.sdk.index] %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in s.sdk.path_args %}
+{%- if op.path_styles[arg.name] is defined and op.path_styles[arg.name].type is defined %}{% set args.list = args.list + [typed(arg, value(arg.value))] %}
+{%- else %}{% set args.list = args.list + ["str(" ~ value(arg.value) ~ ")"] %}{% endif %}
+{%- endfor %}
+{%- if s.sdk.body %}{% set args.list = args.list + [(s.sdk.body.schema | to_upper_camel_case) ~ "Serializer.parse(parseJson(stringifyJson(" ~ value(s.sdk.body.value) ~ ")))"] %}
+{%- elif op.request_body_schema_name is defined or op.request_body_json_type is defined %}{% set args.list = args.list + ["undefined"] %}{% endif %}
+{%- set options = namespace(list=[]) %}
+{%- for arg in s.sdk.query_args + s.sdk.header_args %}{% set options.list = options.list + [(arg.ident | ident("camel")) ~ ": " ~ typed(arg, value(arg.value))] %}{% endfor %}
+{%- if options.list %}{% set args.list = args.list + ["{ " ~ (options.list | join(", ")) ~ " }"] %}{% endif %}
+      () =>
+        sdkCall(async () => {
+          const { data, response } = await {{ docs.resource(resource.path) }}.{{ docs.method(op) }}({{ args.list | join(", ") }}).withResponse();
+{%- if s.sdk.response.kind in ["model", "list", "json"] %}
+          return [response.status, parseJson(stringifyJson({{ encoded(s.sdk.response) }}))];
+{%- else %}
+          void data;
+          return [response.status, undefined];
+{%- endif %}
+        }),
+{%- else %}
+      () =>
+        httpCall(
+          {{ s.http.method | tojson }},
+          {{ s.http.path | tojson }}{% for arg in s.http.path_args %}.replace({{ ("{" ~ arg.name ~ "}") | tojson }}, encodeURIComponent(str({{ value(arg.value) }}))){% endfor %},
+          [{% for arg in s.http.query %}[{{ arg.name | tojson }}, {{ value(arg.value) }}]{% if not loop.last %}, {% endif %}{% endfor %}],
+          [{% for arg in s.http.headers %}[{{ arg.name | tojson }}, {{ value(arg.value) }}]{% if not loop.last %}, {% endif %}{% endfor %}],
+          {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}undefined{% endif %}
+        ),
+{%- endif %}
+      [{% for c in s.success %}[{{ c.subject | tojson }}, {{ (c.pointer or "") | tojson }}, "{{ c.op }}", {{ c.value | tojson }}]{% if not loop.last %}, {% endif %}{% endfor %}],
+      { afterMs: {{ s.retry.after_ms if s.retry else 0 }}, limit: {{ s.retry.limit if s.retry else 0 }} }
+    );
+{%- for o in s.outputs %}
+    ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}status{% else %}pointer(body, {{ o.pointer | tojson }}){% endif %};
+{%- endfor %}
+{%- if s.outputs %}
+    void status, body;
+  }
+{%- endif %}
+{%- endfor %}
+});
+{%- endfor %}

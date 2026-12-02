@@ -70,6 +70,10 @@ pub struct Config {
     pub tests: Option<bool>,
     /// Also generates a test decoding and encoding sample JSON of every model, with `tests`.
     pub round_trips: Option<bool>,
+    /// Arazzo 1.0 files, relative to perseid.toml (`*` matches in file names): each workflow
+    /// becomes a test of every SDK, run against the server of `<ENV_PREFIX>_TEST_BASE_URL`.
+    #[serde(default)]
+    pub workflows: Vec<String>,
     /// Default request timeout, in seconds: 60 by default.
     pub timeout: Option<u64>,
     /// How unions decode objects that no rule tells apart.

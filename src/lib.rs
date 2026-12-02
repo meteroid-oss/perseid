@@ -1,4 +1,5 @@
 mod api;
+mod arazzo;
 pub mod assets;
 pub mod changelog;
 pub mod client_name;

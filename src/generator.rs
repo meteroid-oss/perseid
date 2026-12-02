@@ -28,10 +28,11 @@ enum TemplateKind {
     Test,
     TestSummary,
     RoundTrips,
+    Workflows,
 }
 
 /// The names a template's file may take, which say what it renders per.
-pub(crate) const TEMPLATES: [&str; 10] = [
+pub(crate) const TEMPLATES: [&str; 11] = [
     "api_resource",
     "component_type",
     "operation_options",
@@ -42,6 +43,7 @@ pub(crate) const TEMPLATES: [&str; 10] = [
     "api_test",
     "api_test_summary",
     "api_round_trips",
+    "api_workflows",
 ];
 
 /// Renders `tpl_name` with the API model as the SDK of `language` (`rs`, `ts`, `py`...) sees it,
@@ -68,6 +70,9 @@ pub(crate) fn generate_with_output_context(
         .context("template name must contain '.'")?;
 
     let sdk = globals.get("sdk").cloned().unwrap_or_default();
+    let workflows = globals
+        .get("workflows")
+        .is_some_and(|w| w["workflows"].as_array().is_some_and(|w| !w.is_empty()));
     for_language(&mut api, &sdk, language)?;
 
     let tpl_kind = match tpl_base_name {
@@ -79,6 +84,7 @@ pub(crate) fn generate_with_output_context(
         "api_test" => TemplateKind::Test,
         "api_test_summary" => TemplateKind::TestSummary,
         "api_round_trips" => TemplateKind::RoundTrips,
+        "api_workflows" => TemplateKind::Workflows,
         "component_type" => TemplateKind::Type,
         _ => bail!(
             "template file basename must be one of {}",
@@ -150,6 +156,10 @@ pub(crate) fn generate_with_output_context(
         TemplateKind::RoundTrips => match api.types.is_empty() {
             true => vec![],
             false => generator.render_tpl(None, context! { types => api.types })?,
+        },
+        TemplateKind::Workflows => match workflows {
+            false => vec![],
+            true => generator.render_tpl(None, context! { api })?,
         },
     };
 

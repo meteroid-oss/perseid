@@ -1,0 +1,24 @@
+openapi: 3.1.0
+info:
+  title: Shop test endpoints
+  version: 1.0.0
+  description: Endpoints only test servers have, left out of the SDKs.
+paths:
+  /testing/exports/{export_id}/complete:
+    post:
+      operationId: completeExport
+      parameters:
+        - { name: export_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rows: { type: integer }
+      responses:
+        "200":
+          description: The export, done
+          content:
+            application/json:
+              schema: { type: object }
