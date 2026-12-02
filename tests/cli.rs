@@ -757,6 +757,65 @@ fn round_trips_are_opt_in() {
 }
 
 #[test]
+fn arazzo_workflows_become_tests_of_every_sdk() {
+    let languages = ["rust", "typescript", "python", "go", "java", "csharp"];
+    let dir = project_from("workflows.yaml", &languages);
+    fs::create_dir(dir.path().join("scenarios")).unwrap();
+    let arazzo = |step: &str| {
+        format!(
+            "arazzo: 1.0.1\ninfo: {{ title: t, version: '1' }}\n\
+             sourceDescriptions: [{{ name: shop, url: ../openapi.yaml }}]\n\
+             workflows:\n  - workflowId: listing\n    steps:\n      - stepId: list\n        {step}\n"
+        )
+    };
+    let scenario = dir.path().join("scenarios/shop.arazzo.yaml");
+    fs::write(&scenario, arazzo("operationId: listCustomers")).unwrap();
+    edit_config(dir.path(), |text| {
+        text.replacen(
+            "\n[metadata]",
+            "workflows = [\"scenarios/*.arazzo.yaml\"]\n\n[metadata]",
+            1,
+        )
+    });
+    let tests = [
+        "rust/tests/workflows.rs",
+        "typescript/tests/api/workflows.test.ts",
+        "python/tests/test_workflows.py",
+        "go/workflows_test.go",
+        "java/src/test/java/com/shop/api/WorkflowsTest.java",
+        "csharp/Shop.Tests/WorkflowsTests.cs",
+    ];
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    for test in tests {
+        let text = fs::read_to_string(dir.path().join(test)).unwrap();
+        assert!(text.contains("SHOP_TEST_BASE_URL"), "{test}");
+    }
+
+    edit_config(dir.path(), |text| {
+        text.replacen("[go]", "[go]\ntests = false", 1)
+    });
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    assert!(
+        !dir.path().join(tests[3]).exists(),
+        "stale workflows are removed"
+    );
+
+    fs::write(
+        &scenario,
+        arazzo("operationId: listCustomers\n        onSuccess: [{ name: e, type: end }]"),
+    )
+    .unwrap();
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(!ok);
+    assert!(
+        out.contains("scenarios/shop.arazzo.yaml: workflow `listing`, step `list`: `onSuccess` actions are not supported"),
+        "{out}"
+    );
+}
+
+#[test]
 fn handwritten_files_are_never_overwritten() {
     let dir = project();
     let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);

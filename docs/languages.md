@@ -77,6 +77,7 @@ decodes.
 - The manifests perseid writes on the first generation set up the runner.
 - `tests = false`, at the top level or in a language table, leaves them out and deletes the
   generated ones.
+- [Workflows](workflows.md) add tests calling a live server, from Arazzo files.
 
 ### Round trips
 
