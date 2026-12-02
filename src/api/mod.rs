@@ -247,7 +247,7 @@ impl Api {
         types::inline_flattened_fields(&mut self.types, strict)
     }
 
-    /// Types string-alias bodies and parameters as plain strings, for Java.
+    /// Types string-alias bodies and parameters as plain strings, for SDKs without named aliases.
     pub(crate) fn inline_string_alias_bodies(&mut self) -> anyhow::Result<()> {
         let aliases = types::collect_string_alias_names(&self.types)
             .into_iter()

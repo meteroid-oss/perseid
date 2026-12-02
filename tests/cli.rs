@@ -2547,7 +2547,7 @@ fn torture_fixture_generates_every_language() {
 }
 
 #[test]
-fn java_types_string_aliases_as_strings() {
+fn java_and_csharp_type_string_aliases_as_strings() {
     let dir = tempfile::tempdir().unwrap();
     let spec = r##"
 openapi: 3.1.0
@@ -2569,10 +2569,13 @@ components:
     Token: { type: string }
 "##;
     fs::write(dir.path().join("openapi.yaml"), spec).unwrap();
-    let (ok, out) = perseid(dir.path(), &["init", "--sdks", "java"]);
+    let (ok, out) = perseid(dir.path(), &["init", "--sdks", "java,csharp"]);
     assert!(ok, "{out}");
     let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
     assert!(ok, "{out}");
+    let api = fs::read_to_string(dir.path().join("csharp/Edge/Api/TokensApi.cs")).unwrap();
+    assert!(api.contains("Task<string> RotateAsync("), "{api}");
+    assert!(!api.contains("EdgeJsonContext.Default.Token"), "{api}");
     let tokens = fs::read_to_string(
         dir.path()
             .join("java/src/main/java/com/edge/api/Tokens.java"),
