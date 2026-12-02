@@ -1,0 +1,372 @@
+{% import "docs.jinja" as docs -%}
+{% set _ = set_summary_filename("WorkflowsTest.java") -%}
+{% macro value(v) %}resolve({{ v | tojson | tojson }}, ctx){% endmacro -%}
+// this file is @generated
+package {{ sdk.java_package }}.api;
+
+import static org.junit.jupiter.api.Assertions.fail;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import {{ sdk.java_package }}.{{ sdk.client_name }};
+import {{ sdk.java_package }}.{{ sdk.client_name }}Options;
+import {{ sdk.java_package }}.ApiResponse;
+import {{ sdk.java_package }}.exceptions.ApiException;
+import {{ sdk.java_package }}.internal.Utils;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Type;
+import java.math.BigDecimal;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Supplier;
+import okhttp3.HttpUrl;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The Arazzo workflows of perseid.toml, run against the server at {@code {{ sdk.env_prefix }}_TEST_BASE_URL}
+ * with the API key {@code {{ sdk.env_prefix }}_TEST_API_KEY}. Skipped unless both are set.
+ */
+class WorkflowsTest {
+    private static final String BASE_URL = System.getenv("{{ sdk.env_prefix }}_TEST_BASE_URL");
+    private static final String API_KEY = System.getenv("{{ sdk.env_prefix }}_TEST_API_KEY");
+    private static final ObjectMapper JSON = Utils.getObjectMapper();
+
+    /** The status and JSON body of a response. */
+    private static final class Result {
+        final int status;
+        final Object body;
+
+        Result(int status, Object body) {
+            this.status = status;
+            this.body = body;
+        }
+    }
+
+    /** A success criterion: its subject, pointer, operator and value. */
+    private static final class Criterion {
+        final String subject;
+        final String pointer;
+        final String op;
+        final Object value;
+
+        Criterion(String subject, String pointer, String op, Object value) {
+            this.subject = subject;
+            this.pointer = pointer;
+            this.op = op;
+            this.value = value;
+        }
+    }
+
+    private static {{ sdk.client_name }} client() {
+        Assumptions.assumeTrue(
+                BASE_URL != null && !BASE_URL.isEmpty() && API_KEY != null && !API_KEY.isEmpty(),
+                "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows");
+        return new {{ sdk.client_name }}({{ sdk.client_name }}Options.builder().apiKey(API_KEY).baseUrl(BASE_URL).build());
+    }
+
+    /** JSON text as maps, lists, strings, numbers, booleans and nulls. */
+    private static Object json(String text) {
+        try {
+            return JSON.readValue(text, Object.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException(text, e);
+        }
+    }
+
+    private static String text(Object value) {
+        if (value instanceof String) {
+            return (String) value;
+        }
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException(e);
+        }
+    }
+
+    /** The JSON template {@code text} with the values of its expressions. */
+    private static Object resolve(String text, Map<String, Object> ctx) {
+        return fill(json(text), ctx);
+    }
+
+    private static Object fill(Object template, Map<String, Object> ctx) {
+        if (template instanceof List<?>) {
+            List<Object> out = new ArrayList<>();
+            ((List<?>) template).forEach(item -> out.add(fill(item, ctx)));
+            return out;
+        }
+        if (!(template instanceof Map<?, ?>)) {
+            return template;
+        }
+        Map<?, ?> map = (Map<?, ?>) template;
+        if (map.get("$expr") instanceof String) {
+            String name = (String) map.get("$expr");
+            if (!ctx.containsKey(name)) {
+                fail("`" + name + "` has no value");
+            }
+            return ctx.get(name);
+        }
+        if (map.get("$concat") instanceof List<?>) {
+            StringBuilder out = new StringBuilder();
+            ((List<?>) map.get("$concat")).forEach(part -> out.append(text(fill(part, ctx))));
+            return out.toString();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        map.forEach((key, item) -> out.put((String) key, fill(item, ctx)));
+        return out;
+    }
+
+    /** The value at the JSON pointer {@code pointer} of {@code value}, null when there is none. */
+    private static Object pointer(Object value, String pointer) {
+        if (pointer.isEmpty()) {
+            return value;
+        }
+        for (String token : pointer.substring(1).split("/", -1)) {
+            String key = token.replace("~1", "/").replace("~0", "~");
+            if (value instanceof Map<?, ?>) {
+                value = ((Map<?, ?>) value).get(key);
+            } else if (value instanceof List<?> && key.matches("\\d+") && Integer.parseInt(key) < ((List<?>) value).size()) {
+                value = ((List<?>) value).get(Integer.parseInt(key));
+            } else {
+                return null;
+            }
+        }
+        return value;
+    }
+
+    /** {@code value} with its numbers as BigDecimal, as JSON compares them. */
+    private static Object plain(Object value) {
+        if (value instanceof Number) {
+            return new BigDecimal(value.toString()).stripTrailingZeros();
+        }
+        if (value instanceof List<?>) {
+            List<Object> out = new ArrayList<>();
+            ((List<?>) value).forEach(item -> out.add(plain(item)));
+            return out;
+        }
+        if (value instanceof Map<?, ?>) {
+            Map<Object, Object> out = new HashMap<>();
+            ((Map<?, ?>) value).forEach((k, v) -> out.put(k, plain(v)));
+            return out;
+        }
+        return value;
+    }
+
+    /** Why the response fails {@code criteria}, or null. Without criteria, it needs a 2xx status. */
+    private static String failure(Result result, List<Criterion> criteria) {
+        if (criteria.isEmpty()) {
+            return result.status >= 200 && result.status < 300 ? null : "status " + result.status + ": " + text(result.body);
+        }
+        for (Criterion c : criteria) {
+            boolean status = c.subject.equals("status");
+            Object found = plain(status ? (Object) result.status : pointer(result.body, c.pointer));
+            Object expected = plain(c.value);
+            boolean number = found instanceof BigDecimal && expected instanceof BigDecimal;
+            int order = number ? ((BigDecimal) found).compareTo((BigDecimal) expected) : 0;
+            boolean ok;
+            if (c.op.equals("==")) {
+                ok = Objects.equals(found, expected);
+            } else if (c.op.equals("!=")) {
+                ok = !Objects.equals(found, expected);
+            } else if (c.op.equals("<")) {
+                ok = number && order < 0;
+            } else if (c.op.equals("<=")) {
+                ok = number && order <= 0;
+            } else if (c.op.equals(">")) {
+                ok = number && order > 0;
+            } else {
+                ok = number && order >= 0;
+            }
+            if (!ok) {
+                String what = status ? "$statusCode" : "$response.body#" + c.pointer;
+                return what + " is " + text(found) + ", not " + c.op + " " + text(expected)
+                        + " (status " + result.status + ", body " + text(result.body) + ")";
+            }
+        }
+        return null;
+    }
+
+    /** The JSON {@code value} as a {@code type}, a scalar as its text when the type is text. */
+    private static Object convert(Object value, Type type) {
+        Object sent = value;
+        if ((value instanceof Number || value instanceof Boolean) && type == String.class) {
+            sent = text(value);
+        }
+        return JSON.convertValue(sent, JSON.constructType(type));
+    }
+
+    /**
+     * Calls the method {@code name} of {@code target} taking {@code args} then, when {@code options}
+     * is not null, the options built from them by their builder's setters.
+     */
+    private static Result sdkCall(Object target, String name, List<Object> args, Map<String, Object> options, boolean page) {
+        int count = args.size() + (options == null ? 0 : 1);
+        Method method = Arrays.stream(target.getClass().getMethods())
+                .filter(m -> m.getName().equals(name) && m.getParameterCount() == count)
+                .filter(m -> count == 0 || !m.getParameterTypes()[count - 1].getSimpleName().equals("RequestOptions"))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no method " + name + " taking " + count + " arguments"));
+        Type[] types = method.getGenericParameterTypes();
+        Object[] values = new Object[count];
+        try {
+            for (int i = 0; i < args.size(); i++) {
+                values[i] = convert(args.get(i), types[i]);
+            }
+            if (options != null) {
+                Object builder = method.getParameterTypes()[count - 1].getMethod("builder").invoke(null);
+                for (Map.Entry<String, Object> option : options.entrySet()) {
+                    Method setter = Arrays.stream(builder.getClass().getMethods())
+                            .filter(m -> m.getName().equals(option.getKey()) && m.getParameterCount() == 1)
+                            .findFirst()
+                            .orElseThrow(() -> new AssertionError("no option " + option.getKey()));
+                    setter.invoke(builder, convert(option.getValue(), setter.getGenericParameterTypes()[0]));
+                }
+                values[count - 1] = builder.getClass().getMethod("build").invoke(builder);
+            }
+            ApiResponse<?> response = (ApiResponse<?>) method.invoke(target, values);
+            Object data = response.body();
+            if (page && data != null) {
+                data = data.getClass().getMethod("body").invoke(data);
+            }
+            return new Result(response.statusCode(), data == null ? null : json(JSON.writeValueAsString(data)));
+        } catch (InvocationTargetException e) {
+            if (e.getCause() instanceof ApiException) {
+                ApiException error = (ApiException) e.getCause();
+                Object body;
+                try {
+                    body = error.body() == null || error.body().isEmpty() ? null : JSON.readValue(error.body(), Object.class);
+                } catch (JsonProcessingException notJson) {
+                    body = error.body();
+                }
+                return new Result(error.statusCode(), body);
+            }
+            throw new AssertionError(e.getCause());
+        } catch (ReflectiveOperationException | JsonProcessingException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** A call of an operation the SDK leaves out, with the SDK's base URL and credentials. */
+    private static Result httpCall(String method, String path, List<Object[]> query, List<Object[]> headers, Object body) {
+        HttpUrl.Builder url = Objects.requireNonNull(HttpUrl.parse(BASE_URL.replaceAll("/+$", "") + path)).newBuilder();
+        query.forEach(pair -> url.addQueryParameter((String) pair[0], text(pair[1])));
+{%- set auth = workflows.http_auth %}
+{%- if auth and auth.in == "query" %}
+        url.addQueryParameter({{ auth.name | tojson }}, API_KEY);
+{%- endif %}
+        RequestBody content = body == null
+                ? (method.equals("GET") || method.equals("HEAD") ? null : RequestBody.create(new byte[0]))
+                : RequestBody.create(text(body), MediaType.get("application/json"));
+        Request.Builder request = new Request.Builder().url(url.build()).method(method, content);
+        headers.forEach(pair -> request.header((String) pair[0], text(pair[1])));
+{%- if auth and auth.in == "cookie" %}
+        request.header("Cookie", {{ auth.name | tojson }} + "=" + URLEncoder.encode(API_KEY, StandardCharsets.UTF_8));
+{%- elif auth and auth.in == "header" %}
+        request.header({{ auth.name | tojson }}, {{ auth.prefix | tojson }} + API_KEY);
+{%- endif %}
+        try (Response response = new OkHttpClient().newCall(request.build()).execute()) {
+            String text = response.body() == null ? "" : response.body().string();
+            if (text.isEmpty()) {
+                return new Result(response.code(), null);
+            }
+            try {
+                return new Result(response.code(), JSON.readValue(text, Object.class));
+            } catch (JsonProcessingException notJson) {
+                return new Result(response.code(), text);
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Runs {@code call} until its response meets {@code criteria}, {@code limit} more times at most. */
+    private static Result step(String id, Supplier<Result> call, List<Criterion> criteria, long afterMs, int limit) {
+        for (int attempt = 0; ; attempt++) {
+            Result result = call.get();
+            String reason = failure(result, criteria);
+            if (reason == null) {
+                return result;
+            }
+            if (attempt >= limit) {
+                fail("step " + id + ": " + reason);
+            }
+            try {
+                Thread.sleep(afterMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    private static String unique(String name) {
+        return name + "-" + UUID.randomUUID().toString().substring(0, 12);
+    }
+
+    private static String encode(Object value) {
+        return URLEncoder.encode(text(value), StandardCharsets.UTF_8).replace("+", "%20");
+    }
+{%- for w in workflows.workflows %}
+
+{%- if w.summary %}
+
+    /** {{ w.summary | replace("*/", "* /") }} */
+{%- else %}
+{% endif %}
+    @Test
+    void {{ w.id | to_lower_camel_case }}() {
+        {{ sdk.client_name }} client = client();
+        Map<String, Object> ctx = new HashMap<>();
+        Result result;
+{%- for input in w.inputs %}
+        ctx.put({{ ("inputs." ~ input.name) | tojson }}, {% if input.unique %}unique({{ input.name | tojson }}){% else %}json({{ input.value | tojson | tojson }}){% endif %});
+{%- endfor %}
+{%- for s in w.steps %}
+        result = step({{ s.id | tojson }}, () -> {%- if s.sdk %}
+{%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
+{%- set op = resource.operations[s.sdk.index] %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in s.sdk.path_args %}{% set args.list = args.list + [value(arg.value)] %}{% endfor %}
+{%- for p in op.query_params + op.header_params if p.required %}{% for arg in s.sdk.query_args + s.sdk.header_args if arg.name == p.name %}{% set args.list = args.list + [value(arg.value)] %}{% endfor %}{% endfor %}
+{%- if s.sdk.body %}{% set args.list = args.list + [value(s.sdk.body.value)] %}{% endif %}
+{%- set optional = s.sdk.query_args + s.sdk.header_args | rejectattr("required") | list %}
+{%- set options = namespace(list=[]) %}
+{%- for arg in s.sdk.query_args + s.sdk.header_args if not arg.required %}{% set options.list = options.list + [(arg.ident | ident("camel", "java") | tojson) ~ ", " ~ value(arg.value)] %}{% endfor %}
+ sdkCall(
+                {{ docs.accessors(resource.path, "client.withRawResponse()") }},
+                {{ docs.method(op) | tojson }},
+                Arrays.asList({{ args.list | join(", ") }}),
+                {% if options.list %}Map.of({{ options.list | join(", ") }}){% else %}null{% endif %},
+                {{ "true" if s.sdk.response.paginated else "false" }}),
+{%- else %}
+ httpCall(
+                {{ s.http.method | tojson }},
+                {{ s.http.path | tojson }}{% for arg in s.http.path_args %}.replace({{ ("{" ~ arg.name ~ "}") | tojson }}, encode({{ value(arg.value) }})){% endfor %},
+                List.of({% for arg in s.http.query %}new Object[] { {{- arg.name | tojson }}, {{ value(arg.value) -}} }{% if not loop.last %}, {% endif %}{% endfor %}),
+                List.of({% for arg in s.http.headers %}new Object[] { {{- arg.name | tojson }}, {{ value(arg.value) -}} }{% if not loop.last %}, {% endif %}{% endfor %}),
+                {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}null{% endif %}),
+{%- endif %}
+                List.of({% for c in s.success %}new Criterion({{ c.subject | tojson }}, {{ (c.pointer or "") | tojson }}, "{{ c.op }}", json({{ c.value | tojson | tojson }})){% if not loop.last %}, {% endif %}{% endfor %}),
+                {{ s.retry.after_ms if s.retry else 0 }}, {{ s.retry.limit if s.retry else 0 }});
+{%- for o in s.outputs %}
+        ctx.put({{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}, {% if o.subject == "status" %}result.status{% else %}pointer(result.body, {{ o.pointer | tojson }}){% endif %});
+{%- endfor %}
+{%- endfor %}
+    }
+{%- endfor %}
+}

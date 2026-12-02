@@ -19,6 +19,6 @@ case $lang in
   python) uv run python -m unittest tests.test_workflows -v ;;
   go) go test -run 'TestWorkflow' -count=1 -v . ;;
   rust) cargo test --test workflows ;;
-  java) gradle --no-daemon -q test --tests '*WorkflowsTest' ;;
+  java) gradle --no-daemon -q --max-workers=1 test --tests '*WorkflowsTest' ;;
   csharp) dotnet test --filter 'FullyQualifiedName~WorkflowsTests' ;;
 esac
