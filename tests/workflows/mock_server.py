@@ -108,10 +108,13 @@ class Handler(BaseHTTPRequestHandler):
         if match and method == "POST":
             if match[1] not in CUSTOMERS:
                 return self.reply(404, {"message": "no such customer"})
+            fmt = query.get("format", [None])[0]
+            if fmt not in ("csv", "json"):
+                return self.reply(400, {"message": f"format is {fmt}, not csv or json"})
             key = self.headers.get("idempotency-key")
             if key and key in EXPORT_KEYS:
                 return self.reply(202, export_view(EXPORTS[EXPORT_KEYS[key]]))
-            export = {"id": next_id("exp"), "customer_id": match[1], "status": "pending", "reads": 0}
+            export = {"id": next_id("exp"), "customer_id": match[1], "format": fmt, "status": "pending", "reads": 0}
             EXPORTS[export["id"]] = export
             if key:
                 EXPORT_KEYS[key] = export["id"]

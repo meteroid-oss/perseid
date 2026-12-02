@@ -43,12 +43,16 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/Customer" }
+    ExportFormat:
+      type: string
+      enum: [csv, json]
     Export:
       type: object
-      required: [id, customer_id, status]
+      required: [id, customer_id, format, status]
       properties:
         id: { type: string }
         customer_id: { type: string }
+        format: { $ref: "#/components/schemas/ExportFormat" }
         status:
           type: string
           enum: [pending, done]
@@ -118,6 +122,7 @@ paths:
       tags: [exports]
       parameters:
         - { name: customer_id, in: path, required: true, schema: { type: string } }
+        - { name: format, in: query, required: true, schema: { $ref: "#/components/schemas/ExportFormat" } }
         - { name: Idempotency-Key, in: header, schema: { type: string } }
       responses:
         "202":

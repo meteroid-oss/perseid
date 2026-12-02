@@ -87,6 +87,7 @@ workflows:
         operationId: $sourceDescriptions.shop.createExport
         parameters:
           - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+          - { name: format, in: query, value: csv }
           - { name: Idempotency-Key, in: header, value: "export-{$inputs.suffix}" }
         successCriteria:
           - condition: $statusCode == 202
@@ -118,6 +119,7 @@ workflows:
       properties:
         suffix: { type: string }
         rows: { type: integer, default: 42 }
+        format: { type: string, default: json }
     steps:
       - stepId: customer
         operationId: createCustomer
@@ -129,6 +131,9 @@ workflows:
         operationId: createExport
         parameters:
           - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+          - { name: format, in: query, value: $inputs.format }
+        successCriteria:
+          - condition: $response.body#/format == 'json'
         outputs:
           id: $response.body#/id
       - stepId: complete
