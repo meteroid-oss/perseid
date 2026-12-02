@@ -236,6 +236,8 @@ expand[]=a&expand[]=b                         # lists with `style: deepObject`
   language's empty value.
 - An operation declaring both a body and a bodiless 2xx (such as `204`) returns an optional
   value, empty for the bodiless response.
+- 2xx responses with different JSON bodies (`201: Job`, `202: JobAccepted`) return a union of
+  them. With other content, the lowest 2xx is decoded, and generation warns.
 
 ## Enums
 

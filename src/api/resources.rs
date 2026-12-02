@@ -8,7 +8,7 @@ use anyhow::{Context as _, bail, ensure};
 use heck::{ToSnakeCase as _, ToUpperCamelCase as _};
 use indexmap::IndexMap;
 use itertools::Itertools as _;
-use schemars::schema::{InstanceType, Schema, SchemaObject, SingleOrVec};
+use schemars::schema::{InstanceType, Schema, SchemaObject, SingleOrVec, SubschemaValidation};
 use serde::{Deserialize, Serialize};
 
 use crate::spec::IncludeMode;
@@ -1841,7 +1841,7 @@ enum ResponseKind {
     EventStream,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct ResponseBody {
     kind: ResponseKind,
     schema_name: Option<String>,
@@ -1920,21 +1920,40 @@ fn responses_from_openapi(
 
     let mut chosen: Option<(String, ResponseBody)> = None;
     let mut bodiless = false;
+    let mut json_variants: Vec<(ResponseBody, Option<Schema>)> = Vec::new();
     for (_, status, response) in success {
         let status = match status {
             openapi::StatusCode::Code(0) => "default".to_owned(),
             status => status.to_string(),
         };
+        let json = (response.content.get("application/json"))
+            .map(|media| media.schema.as_ref().map(|s| s.json_schema.clone()));
         let body = ResponseBody::from_openapi(response, schemas)
             .with_context(|| format!("response `{status}`"))?;
+        let mergeable =
+            |body: &ResponseBody| body.kind == ResponseKind::Json && !body.also_event_stream;
         match &chosen {
             _ if body.kind == ResponseKind::None => bodiless = true,
-            None => chosen = Some((status, body)),
-            Some((first, kept)) if *kept != body => tracing::warn!(
+            None => {
+                if mergeable(&body) {
+                    json_variants.push((body.clone(), json.flatten()));
+                }
+                chosen = Some((status, body));
+            }
+            Some((_, kept)) if *kept == body => {}
+            Some((_, kept)) if mergeable(kept) && mergeable(&body) => {
+                if !json_variants.iter().any(|(seen, _)| *seen == body) {
+                    json_variants.push((body, json.flatten()));
+                }
+            }
+            Some((first, _)) => tracing::warn!(
                 "responses `{first}` and `{status}` have different bodies, the SDK decodes `{first}`"
             ),
-            Some(_) => {}
         }
+    }
+    if json_variants.len() > 1 {
+        let body = union_of_json_bodies(json_variants.into_iter().map(|(_, s)| s), schemas)?;
+        chosen = chosen.map(|(status, _)| (status, body));
     }
     let error_schemas = errors
         .into_iter()
@@ -2030,6 +2049,50 @@ impl ResponseBody {
         }
         Ok(other(ResponseKind::Binary))
     }
+}
+
+/// The body of successes answering different JSON: one of their schemas, untyped JSON when one
+/// has none.
+fn union_of_json_bodies(
+    variants: impl Iterator<Item = Option<Schema>>,
+    schemas: &IndexMap<String, openapi::SchemaObject>,
+) -> anyhow::Result<ResponseBody> {
+    let mut one_of = Vec::new();
+    let mut may_be_empty = false;
+    for variant in variants {
+        let Some(Schema::Object(obj)) = variant else {
+            return Ok(ResponseBody {
+                kind: ResponseKind::Json,
+                json_type: Some(FieldType::JsonObject),
+                ..ResponseBody::default()
+            });
+        };
+        let (obj, nullable) = peel_nullable(&obj);
+        may_be_empty |= nullable;
+        one_of.push(Schema::Object(obj));
+    }
+    let union = SchemaObject {
+        subschemas: Some(Box::new(SubschemaValidation {
+            one_of: Some(one_of),
+            ..SubschemaValidation::default()
+        })),
+        ..SchemaObject::default()
+    };
+    let media = openapi::MediaType {
+        schema: Some(openapi::SchemaObject {
+            json_schema: Schema::Object(union),
+            external_docs: None,
+            example: None,
+        }),
+        ..openapi::MediaType::default()
+    };
+    let response = openapi::Response {
+        content: IndexMap::from([("application/json".to_owned(), media)]),
+        ..openapi::Response::default()
+    };
+    let mut body = ResponseBody::from_openapi(response, schemas)?;
+    body.may_be_empty |= may_be_empty;
+    Ok(body)
 }
 
 /// The schema without its `null` alternative, and whether it had one: `oneOf: [X, {type: null}]`
@@ -2389,6 +2452,38 @@ mod tests {
         assert_eq!(body.kind, ResponseKind::Json);
         assert_eq!(body.schema_name.as_deref(), Some("Widget"));
         let (body, _) = responses(json!({ "2XX": json_body(widget()) })).unwrap();
+        assert_eq!(body.schema_name.as_deref(), Some("Widget"));
+    }
+
+    #[test]
+    fn successes_answering_different_json_decode_one_of_their_bodies() {
+        let gadget = json!({ "$ref": "#/components/schemas/Gadget" });
+        let (body, _) = responses(json!({
+            "201": json_body(widget()),
+            "202": json_body(json!({ "oneOf": [gadget, { "type": "null" }] })),
+            "203": json_body(widget()),
+            "204": { "description": "" }
+        }))
+        .unwrap();
+        let Some(FieldType::Union { variants, .. }) = &body.json_type else {
+            panic!("{body:?}");
+        };
+        let names = variants.iter().map(|v| v.r#type.referenced_schema());
+        assert_eq!(names.collect::<Vec<_>>(), [Some("Widget"), Some("Gadget")]);
+        assert!(body.schema_name.is_none() && body.may_be_empty);
+
+        let (body, _) = responses(json!({
+            "200": json_body(widget()),
+            "202": { "description": "", "content": { "application/json": {} } }
+        }))
+        .unwrap();
+        assert_eq!(body.json_type, Some(FieldType::JsonObject));
+
+        let (body, _) = responses(json!({
+            "200": json_body(widget()),
+            "202": { "description": "", "content": { "application/pdf": {} } }
+        }))
+        .unwrap();
         assert_eq!(body.schema_name.as_deref(), Some("Widget"));
     }
 

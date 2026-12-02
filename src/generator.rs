@@ -171,7 +171,7 @@ pub(crate) fn for_language(
         api.inline_aliases()?;
     }
     api.settle_object_unions(sdk);
-    if language == "java" {
+    if matches!(language, "java" | "cs") {
         api.inline_string_alias_bodies()?;
     }
     if matches!(language, "cs" | "go" | "rs" | "py") {

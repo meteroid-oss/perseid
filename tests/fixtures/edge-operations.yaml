@@ -524,6 +524,15 @@ paths:
         required: true
         content: {application/json: {schema: {type: string}}}
       responses: {'204': {description: ok}}
+  /bodies/blob:
+    post:
+      operationId: blob_body
+      tags: [bodies]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Blob'}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Blob'}}}}
   /bodies/map:
     post:
       operationId: map_body
@@ -899,6 +908,7 @@ components:
       properties:
         id: {type: string}
         n: {type: integer}
+    Blob: {type: string, format: binary}
     Other:
       type: object
       properties:
