@@ -1,0 +1,321 @@
+{% import "macros.cs.jinja" as m -%}
+{% import "docs.jinja" as docs -%}
+{% set _ = set_summary_filename("WorkflowsTests.cs") -%}
+{% macro value(v) %}Resolve({{ v | tojson | tojson }}, ctx){% endmacro -%}
+// this file is @generated
+#pragma warning disable CS0612, CS0618 // the API may deprecate operations
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace {{ sdk.package_name }}.Tests;
+
+/// <summary>A test that runs only when {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY are set.</summary>
+public sealed class WorkflowFactAttribute : FactAttribute
+{
+    public WorkflowFactAttribute()
+    {
+        if (string.IsNullOrEmpty(WorkflowsTests.BaseUrl) || string.IsNullOrEmpty(WorkflowsTests.ApiKey))
+        {
+            Skip = "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows";
+        }
+    }
+}
+
+/// <summary>
+/// The Arazzo workflows of perseid.toml, run against the server at {{ sdk.env_prefix }}_TEST_BASE_URL with the
+/// API key {{ sdk.env_prefix }}_TEST_API_KEY.
+/// </summary>
+public class WorkflowsTests
+{
+    internal static readonly string? BaseUrl = Environment.GetEnvironmentVariable("{{ sdk.env_prefix }}_TEST_BASE_URL");
+    internal static readonly string? ApiKey = Environment.GetEnvironmentVariable("{{ sdk.env_prefix }}_TEST_API_KEY");
+
+    /// <summary>The SDK's JSON options, for any type.</summary>
+    private static readonly JsonSerializerOptions Json = new(global::{{ sdk.package_name }}.Models.{{ sdk.client_name }}JsonContext.Default.Options)
+    {
+        TypeInfoResolver = JsonTypeInfoResolver.Combine(
+            global::{{ sdk.package_name }}.Models.{{ sdk.client_name }}JsonContext.Default,
+            new DefaultJsonTypeInfoResolver()
+        ),
+    };
+
+    /// <summary>The status and JSON body of a response.</summary>
+    private sealed record Result(int Status, JsonNode? Body);
+
+    /// <summary>A success criterion: its subject, pointer, operator and value.</summary>
+    private sealed record Criterion(string Subject, string Pointer, string Op, JsonNode? Value);
+
+    private static {{ sdk.client_name }}Client NewClient() =>
+        new(ApiKey, new {{ sdk.client_name }}ClientOptions { BaseUrl = BaseUrl });
+
+    private static JsonNode? Parse(string text) => JsonNode.Parse(text);
+
+    private static string Text(JsonNode? value) =>
+        value is JsonValue v && v.TryGetValue(out string? s) ? s : value?.ToJsonString() ?? "null";
+
+    /// <summary>The JSON template <paramref name="text"/> with the values of its expressions.</summary>
+    private static JsonNode? Resolve(string text, Dictionary<string, JsonNode?> ctx) => Fill(Parse(text), ctx);
+
+    private static JsonNode? Fill(JsonNode? template, Dictionary<string, JsonNode?> ctx)
+    {
+        switch (template)
+        {
+            case JsonArray items:
+                return new JsonArray(items.Select(item => Fill(item, ctx)).ToArray());
+            case JsonObject map when map["$expr"] is JsonValue name:
+                var key = name.GetValue<string>();
+                Assert.True(ctx.ContainsKey(key), $"`{key}` has no value");
+                return ctx[key]?.DeepClone();
+            case JsonObject map when map["$concat"] is JsonArray parts:
+                return JsonValue.Create(string.Concat(parts.Select(part => Text(Fill(part, ctx)))));
+            case JsonObject map:
+                var obj = new JsonObject();
+                foreach (var (k, v) in map)
+                {
+                    obj[k] = Fill(v, ctx);
+                }
+                return obj;
+            default:
+                return template?.DeepClone();
+        }
+    }
+
+    /// <summary>The value at the JSON pointer <paramref name="pointer"/> of <paramref name="value"/>, null when there is none.</summary>
+    private static JsonNode? Pointer(JsonNode? value, string pointer)
+    {
+        if (pointer.Length == 0)
+        {
+            return value?.DeepClone();
+        }
+        foreach (var token in pointer[1..].Split('/'))
+        {
+            var key = token.Replace("~1", "/").Replace("~0", "~");
+            value = value switch
+            {
+                JsonObject map => map[key],
+                JsonArray list when int.TryParse(key, out var i) && i >= 0 && i < list.Count => list[i],
+                _ => null,
+            };
+        }
+        return value?.DeepClone();
+    }
+
+    /// <summary>Why the response fails <paramref name="criteria"/>, or null. Without criteria, it needs a 2xx status.</summary>
+    private static string? Failure(Result result, List<Criterion> criteria)
+    {
+        if (criteria.Count == 0)
+        {
+            return result.Status is >= 200 and < 300 ? null : $"status {result.Status}: {Text(result.Body)}";
+        }
+        foreach (var c in criteria)
+        {
+            var status = c.Subject == "status";
+            var found = status ? JsonValue.Create(result.Status) : Pointer(result.Body, c.Pointer);
+            decimal? n = found is JsonValue fv && fv.TryGetValue(out decimal fd) ? fd : null;
+            decimal? e = c.Value is JsonValue ev && ev.TryGetValue(out decimal ed) ? ed : null;
+            var same = n is not null && e is not null ? n == e : JsonNode.DeepEquals(found, c.Value);
+            var ok = c.Op switch
+            {
+                "==" => same,
+                "!=" => !same,
+                "<" => n < e,
+                "<=" => n <= e,
+                ">" => n > e,
+                _ => n >= e,
+            };
+            if (!ok)
+            {
+                var what = status ? "$statusCode" : "$response.body#" + c.Pointer;
+                return $"{what} is {Text(found)}, not {c.Op} {Text(c.Value)} (status {result.Status}, body {Text(result.Body)})";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The JSON <paramref name="value"/> as a <paramref name="type"/>, a scalar as its text when the type is text.</summary>
+    private static object? Convert(JsonNode? value, Type type)
+    {
+        var target = Nullable.GetUnderlyingType(type) ?? type;
+        if (value is JsonValue scalar && scalar.GetValueKind() is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False && target == typeof(string))
+        {
+            return scalar.ToJsonString();
+        }
+        return value.Deserialize(type, Json);
+    }
+
+    /// <summary>
+    /// Calls the method <paramref name="name"/> of <paramref name="target"/> with <paramref name="args"/>, then
+    /// its options set from <paramref name="options"/> when it takes some.
+    /// </summary>
+    private static async Task<Result> SdkCall(object target, string name, List<JsonNode?> args, Dictionary<string, JsonNode?> options, bool page)
+    {
+        var method = target.GetType().GetMethod(name) ?? throw new InvalidOperationException($"no method {name}");
+        var parameters = method.GetParameters();
+        var values = new object?[parameters.Length];
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            var type = parameters[i].ParameterType;
+            if (i < args.Count)
+            {
+                values[i] = Convert(args[i], type);
+            }
+            else if (type == typeof(CancellationToken))
+            {
+                values[i] = CancellationToken.None;
+            }
+            else if (type.Name.EndsWith("Options") && type != typeof(RequestOptions) && (options.Count > 0 || !parameters[i].IsOptional))
+            {
+                var built = Activator.CreateInstance(Nullable.GetUnderlyingType(type) ?? type)!;
+                foreach (var (key, option) in options)
+                {
+                    var property = built.GetType().GetProperty(key) ?? throw new InvalidOperationException($"no option {key}");
+                    property.SetValue(built, Convert(option, property.PropertyType));
+                }
+                values[i] = built;
+            }
+        }
+        try
+        {
+            var task = (Task)method.Invoke(target, values)!;
+            await task;
+            var response = (ApiResponse)task.GetType().GetProperty("Result")!.GetValue(task)!;
+            var data = response.GetType().GetProperty("Value")?.GetValue(response);
+            if (page && data is not null)
+            {
+                data = data.GetType().GetProperty("Body")!.GetValue(data);
+            }
+            var body = data is null ? null : JsonSerializer.SerializeToNode(data, data.GetType(), Json);
+            return new Result((int)response.StatusCode, body);
+        }
+        catch (ApiException error)
+        {
+            JsonNode? body;
+            try
+            {
+                body = string.IsNullOrEmpty(error.Body) ? null : JsonNode.Parse(error.Body);
+            }
+            catch (JsonException)
+            {
+                body = JsonValue.Create(error.Body);
+            }
+            return new Result((int)error.StatusCode, body);
+        }
+    }
+
+    /// <summary>A call of an operation the SDK leaves out, with the SDK's base URL and credentials.</summary>
+    private static async Task<Result> HttpCall(string method, string path, List<(string, JsonNode?)> query, List<(string, JsonNode?)> headers, JsonNode? body)
+    {
+        var pairs = query.Select(p => Uri.EscapeDataString(p.Item1) + "=" + Uri.EscapeDataString(Text(p.Item2))).ToList();
+{%- set auth = workflows.http_auth %}
+{%- if auth and auth.in == "query" %}
+        pairs.Add({{ auth.name | tojson }} + "=" + Uri.EscapeDataString(ApiKey!));
+{%- endif %}
+        var url = BaseUrl!.TrimEnd('/') + path + (pairs.Count > 0 ? "?" + string.Join("&", pairs) : "");
+        using var request = new HttpRequestMessage(new HttpMethod(method), url);
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.TryAddWithoutValidation(name, Text(value));
+        }
+{%- if auth and auth.in == "cookie" %}
+        request.Headers.TryAddWithoutValidation("Cookie", {{ auth.name | tojson }} + "=" + Uri.EscapeDataString(ApiKey!));
+{%- elif auth and auth.in == "header" %}
+        request.Headers.TryAddWithoutValidation({{ auth.name | tojson }}, {{ auth.prefix | tojson }} + ApiKey);
+{%- endif %}
+        if (body is not null)
+        {
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        }
+        using var http = new HttpClient();
+        using var response = await http.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        if (text.Length == 0)
+        {
+            return new Result((int)response.StatusCode, null);
+        }
+        try
+        {
+            return new Result((int)response.StatusCode, JsonNode.Parse(text));
+        }
+        catch (JsonException)
+        {
+            return new Result((int)response.StatusCode, JsonValue.Create(text));
+        }
+    }
+
+    /// <summary>Runs <paramref name="call"/> until its response meets <paramref name="criteria"/>, <paramref name="limit"/> more times at most.</summary>
+    private static async Task<Result> Step(string id, Func<Task<Result>> call, List<Criterion> criteria, int afterMs, int limit)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var result = await call();
+            var reason = Failure(result, criteria);
+            if (reason is null)
+            {
+                return result;
+            }
+            Assert.True(attempt < limit, $"step {id}: {reason}");
+            await Task.Delay(afterMs);
+        }
+    }
+
+    private static string Unique(string name) => $"{name}-{Guid.NewGuid():N}"[..(name.Length + 13)];
+{%- for w in workflows.workflows %}
+{%- if w.summary %}
+
+    /// <summary>{{ w.summary | replace("&", "&amp;") | replace("<", "&lt;") | replace(">", "&gt;") }}</summary>
+{%- else %}
+{% endif %}
+    [WorkflowFact]
+    public async Task {{ w.id | to_upper_camel_case }}()
+    {
+        using var client = NewClient();
+        var ctx = new Dictionary<string, JsonNode?>();
+        Result result;
+{%- for input in w.inputs %}
+        ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}JsonValue.Create(Unique({{ input.name | tojson }})){% else %}Parse({{ input.value | tojson | tojson }}){% endif %};
+{%- endfor %}
+{%- for s in w.steps %}
+{%- if s.sdk %}
+{%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
+{%- set op = resource.operations[s.sdk.index] %}
+{%- set options_class = (resource.name | to_upper_camel_case) ~ (op.name | to_upper_camel_case) ~ "Options" %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in s.sdk.path_args %}{% set args.list = args.list + [value(arg.value)] %}{% endfor %}
+{%- if s.sdk.body %}{% set args.list = args.list + [value(s.sdk.body.value)] %}
+{%- elif op.request_body_schema_name is defined %}{% set args.list = args.list + ["null"] %}{% endif %}
+{%- set options = namespace(list=[]) %}
+{%- for arg in s.sdk.query_args + s.sdk.header_args %}{% set options.list = options.list + ["[" ~ (m.member(arg.ident, options_class) | tojson) ~ "] = " ~ value(arg.value)] %}{% endfor %}
+        result = await Step({{ s.id | tojson }}, () => SdkCall(
+            client{% for a in resource.path %}.{{ a | to_upper_camel_case }}{% endfor %}.WithRawResponse,
+            {{ docs.method(op) | tojson }},
+            new List<JsonNode?> { {{- args.list | join(", ") -}} },
+            new Dictionary<string, JsonNode?> { {{- options.list | join(", ") -}} },
+            {{ "true" if s.sdk.response.paginated else "false" }}),
+{%- else %}
+        result = await Step({{ s.id | tojson }}, () => HttpCall(
+            {{ s.http.method | tojson }},
+            {{ s.http.path | tojson }}{% for arg in s.http.path_args %}.Replace({{ ("{" ~ arg.name ~ "}") | tojson }}, Uri.EscapeDataString(Text({{ value(arg.value) }}))){% endfor %},
+            new List<(string, JsonNode?)> { {%- for arg in s.http.query %}({{ arg.name | tojson }}, {{ value(arg.value) }}){% if not loop.last %}, {% endif %}{% endfor -%} },
+            new List<(string, JsonNode?)> { {%- for arg in s.http.headers %}({{ arg.name | tojson }}, {{ value(arg.value) }}){% if not loop.last %}, {% endif %}{% endfor -%} },
+            {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}null{% endif %}),
+{%- endif %}
+            new List<Criterion> { {%- for c in s.success %}new({{ c.subject | tojson }}, {{ (c.pointer or "") | tojson }}, "{{ c.op }}", Parse({{ c.value | tojson | tojson }})){% if not loop.last %}, {% endif %}{% endfor -%} },
+            {{ s.retry.after_ms if s.retry else 0 }}, {{ s.retry.limit if s.retry else 0 }});
+{%- for o in s.outputs %}
+        ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}JsonValue.Create(result.Status){% else %}Pointer(result.Body, {{ o.pointer | tojson }}){% endif %};
+{%- endfor %}
+{%- endfor %}
+        _ = result;
+    }
+{%- endfor %}
+}
