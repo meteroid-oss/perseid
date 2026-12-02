@@ -43,8 +43,12 @@ const SKIP =
 type Json = unknown;
 /** The values expressions read: `inputs.<name>` and `steps.<id>.outputs.<name>`. */
 type Context = Record<string, Json>;
-/** `[subject, pointer, operator, value]` of a success criterion. */
-type Criterion = ["status" | "body", string, string, Json];
+/** A response: its status, JSON body and headers, by lowercase name. */
+interface Response {
+  status: number;
+  body: Json;
+  headers: Record<string, string>;
+}
 
 /** A template of the workflow with the values of its expressions. */
 export function resolve(template: Json, ctx: Context): Json {
@@ -97,6 +101,8 @@ export function pointer(json: Json, pointer: string): Json {
     const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
     if (Array.isArray(value) && /^\d+$/.test(key)) {
       value = value[Number(key)];
+    } else if (Array.isArray(value) && key === "length") {
+      value = value.length;
     } else if (typeof value === "object" && value !== null && !Array.isArray(value)) {
       value = (value as Record<string, Json>)[key];
     } else {
@@ -111,31 +117,63 @@ export function plain(value: Json): Json {
   return typeof value === "bigint" ? Number(value) : parseJson(stringifyJson(value ?? null));
 }
 
-/** Why the response fails `criteria`, or `undefined`. Without criteria, it needs a 2xx status. */
-export function failure(status: number, body: Json, criteria: Criterion[]): string | undefined {
-  if (criteria.length === 0) {
+/** A number, from a number or numeric text. */
+function number(value: Json): number | undefined {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && !Number.isNaN(n) ? n : undefined;
+}
+
+/** Whether JSON `a` equals `b`, text equalling the scalar it spells, as headers do. */
+function same(a: Json, b: Json): boolean {
+  if (typeof a === "string" && b !== null && typeof b !== "string" && typeof b !== "object") {
+    return a === String(b);
+  }
+  if (typeof b === "string" && a !== null && typeof a !== "string" && typeof a !== "object") {
+    return b === String(a);
+  }
+  return isDeepStrictEqual(a, b);
+}
+
+/** Why `response` fails `criteria`, or `undefined`. Without criteria, it needs a 2xx status. */
+export function failure(response: Response, criteria: Json): string | undefined {
+  const { status, body, headers } = response;
+  const where = `(status ${status}, body ${text(body)})`;
+  const list = criteria as { text: string; any: Record<string, Json>[][] }[];
+  if (list.length === 0) {
     return status >= 200 && status < 300 ? undefined : `status ${status}: ${text(body)}`;
   }
-  for (const [subject, at, op, expected] of criteria) {
-    const found = subject === "status" ? status : plain(pointer(body, at));
-    const ok =
-      op === "==" ? isDeepStrictEqual(found, expected)
-      : op === "!=" ? !isDeepStrictEqual(found, expected)
-      : typeof found !== "number" ? false
-      : op === "<" ? found < Number(expected)
-      : op === "<=" ? found <= Number(expected)
-      : op === ">" ? found > Number(expected)
-      : found >= Number(expected);
-    if (!ok) {
-      const what = subject === "status" ? "$statusCode" : `$response.body#${at}`;
-      return `${what} is ${text(found)}, not ${op} ${text(expected)} (status ${status}, body ${text(body)})`;
+  for (const criterion of list) {
+    let reason: string | undefined;
+    const holds = criterion.any.some((clauses) =>
+      clauses.every((clause) => {
+        const found =
+          clause["subject"] === "status" ? status
+          : clause["subject"] === "header" ? headers[clause["name"] as string]
+          : plain(pointer(body, clause["pointer"] as string));
+        const expected = plain(clause["value"]);
+        const [n, e] = [number(found), number(expected)];
+        const op = clause["op"];
+        const ok =
+          op === "==" ? same(found, expected)
+          : op === "!=" ? !same(found, expected)
+          : n === undefined || e === undefined ? false
+          : op === "<" ? n < e
+          : op === "<=" ? n <= e
+          : op === ">" ? n > e
+          : n >= e;
+        reason ??= ok ? undefined : `found ${text(found ?? null)}`;
+        return ok;
+      })
+    );
+    if (!holds) {
+      return `\`${criterion.text}\` is false: ${reason} ${where}`;
     }
   }
   return undefined;
 }
 
-/** The status and JSON body of `call`, an SDK call, also when it fails with an API error. */
-export async function sdkCall(call: () => Promise<[number, Json]>): Promise<[number, Json]> {
+/** The status, JSON body and headers of `call`, an SDK call, also when it fails with an API error. */
+export async function sdkCall(call: () => Promise<Response>): Promise<Response> {
   try {
     return await call();
   } catch (error) {
@@ -148,8 +186,16 @@ export async function sdkCall(call: () => Promise<[number, Json]>): Promise<[num
     } catch {
       body = error.body;
     }
-    return [error.status, body];
+    return { status: error.status, body, headers: { ...error.headers } };
   }
+}
+
+export function headersOf(headers: Headers): Record<string, string> {
+  const out: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    out[key] = value;
+  });
+  return out;
 }
 
 /** A call of an operation the SDK leaves out, with the SDK's base URL and credentials. */
@@ -159,7 +205,7 @@ export async function httpCall(
   query: [string, Json][],
   headers: [string, Json][],
   body: Json
-): Promise<[number, Json]> {
+): Promise<Response> {
   const url = new URL(BASE_URL!.replace(/\/+$/, "") + path);
   for (const [name, value] of query) {
     url.searchParams.append(name, text(value));
@@ -180,31 +226,40 @@ export async function httpCall(
   }
   const response = await fetch(url, init);
   const content = await response.text();
+  let parsed: Json;
   try {
-    return [response.status, content === "" ? undefined : parseJson(content)];
+    parsed = content === "" ? undefined : parseJson(content);
   } catch {
-    return [response.status, content];
+    parsed = content;
   }
+  return { status: response.status, body: parsed, headers: headersOf(response.headers) };
 }
 
 /** Runs `call` until its response meets `criteria`, `limit` more times at most. */
 export async function step(
   id: string,
-  call: () => Promise<[number, Json]>,
-  criteria: Criterion[],
+  call: () => Promise<Response>,
+  criteria: Json,
   retry: { afterMs: number; limit: number }
-): Promise<[number, Json]> {
+): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
-    const [status, body] = await call();
-    const reason = failure(status, body, criteria);
+    const response = await call();
+    const reason = failure(response, criteria);
     if (reason === undefined) {
-      return [status, body];
+      return response;
     }
     if (attempt >= retry.limit) {
       assert.fail(`step ${id}: ${reason}`);
     }
     await new Promise((resolve) => setTimeout(resolve, retry.afterMs));
   }
+}
+
+/** The input of the environment variable `name`: its text, or the JSON it holds. */
+export function input(name: string, isText: boolean): Json {
+  const value = process.env[name];
+  assert.ok(value !== undefined, `set ${name}: the workflow reads it, and it has no default`);
+  return isText ? value : parseJson(value);
 }
 
 export function unique(name: string): string {
@@ -216,11 +271,11 @@ test({{ w.id | tojson }}, { skip: SKIP }, async () => {
   const client = new {{ sdk.client_name }}({ apiKey: API_KEY!, baseURL: BASE_URL! });
   const ctx: Context = {};
 {%- for input in w.inputs %}
-  ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}unique({{ input.name | tojson }}){% else %}{{ input.value | tojson }}{% endif %};
+  ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}unique({{ input.name | tojson }}){% elif input.env %}input("{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "true" if input.text else "false" }}){% else %}{{ input.value | tojson }}{% endif %};
 {%- endfor %}
 {%- for s in w.steps %}
   {% if s.outputs %}{
-    const [status, body] = {% endif %}await step(
+    const response = {% endif %}await step(
       {{ s.id | tojson }},
 {%- if s.sdk %}
 {%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
@@ -239,10 +294,10 @@ test({{ w.id | tojson }}, { skip: SKIP }, async () => {
         sdkCall(async () => {
           const { data, response } = await {{ docs.resource(resource.path) }}.{{ docs.method(op) }}({{ args.list | join(", ") }}).withResponse();
 {%- if s.sdk.response.kind in ["model", "list", "json"] %}
-          return [response.status, parseJson(stringifyJson({{ encoded(s.sdk.response) }}))];
+          return { status: response.status, body: parseJson(stringifyJson({{ encoded(s.sdk.response) }})), headers: headersOf(response.headers) };
 {%- else %}
           void data;
-          return [response.status, undefined];
+          return { status: response.status, body: undefined, headers: headersOf(response.headers) };
 {%- endif %}
         }),
 {%- else %}
@@ -255,14 +310,13 @@ test({{ w.id | tojson }}, { skip: SKIP }, async () => {
           {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}undefined{% endif %}
         ),
 {%- endif %}
-      [{% for c in s.success %}[{{ c.subject | tojson }}, {{ (c.pointer or "") | tojson }}, "{{ c.op }}", {{ c.value | tojson }}]{% if not loop.last %}, {% endif %}{% endfor %}],
+      {{ value(s.success) }},
       { afterMs: {{ s.retry.after_ms if s.retry else 0 }}, limit: {{ s.retry.limit if s.retry else 0 }} }
     );
 {%- for o in s.outputs %}
-    ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}status{% else %}pointer(body, {{ o.pointer | tojson }}){% endif %};
+    ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}response.status{% elif o.subject == "header" %}response.headers[{{ o.header | tojson }}]{% else %}pointer(response.body, {{ o.pointer | tojson }}){% endif %};
 {%- endfor %}
 {%- if s.outputs %}
-    void status, body;
   }
 {%- endif %}
 {%- endfor %}

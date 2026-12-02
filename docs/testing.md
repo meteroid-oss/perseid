@@ -59,7 +59,8 @@ criteria and a polling retry. `tests/workflows/mock_server.py` serves them, with
 
 - The Rust core (parsing, what is rejected and why) is tested in `src/arazzo/tests.rs`.
 - CI generates the fixture with `workflows = [...]` and runs each SDK's workflow tests against
-  the mock with `tests/workflows/run.sh`, which sets `SHOP_TEST_BASE_URL` and `SHOP_TEST_API_KEY`.
+  the mock with `tests/workflows/run.sh`, which sets `SHOP_TEST_BASE_URL`, `SHOP_TEST_API_KEY` and
+  the input `SHOP_TEST_INPUT_ROWS`.
 
 ## Runtime tests
 

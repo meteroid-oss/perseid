@@ -2,7 +2,7 @@
 tests/fixtures/workflows/testing.yaml, for the workflow tests the SDKs generate.
 
 Prints its base URL on the first line of stdout, then serves until killed. Every request needs
-the `X-Api-Key: test-key` header. Exports are done after their third read, or once completed
+the `X-Api-Key: test-key` header. Every response has a `Request-Id`, a replayed export `Idempotent-Replayed: true`. Exports are done after their third read, or once completed
 through the test endpoint.
 """
 
@@ -38,9 +38,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status, body=None):
+    def reply(self, status, body=None, headers=None):
         data = b"" if body is None else json.dumps(body).encode()
         self.send_response(status)
+        self.send_header("request-id", next_id("req"))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         if body is not None:
             self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
@@ -113,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {"message": f"format is {fmt}, not csv or json"})
             key = self.headers.get("idempotency-key")
             if key and key in EXPORT_KEYS:
-                return self.reply(202, export_view(EXPORTS[EXPORT_KEYS[key]]))
+                return self.reply(202, export_view(EXPORTS[EXPORT_KEYS[key]]), {"Idempotent-Replayed": "true"})
             export = {"id": next_id("exp"), "customer_id": match[1], "format": fmt, "status": "pending", "reads": 0}
             EXPORTS[export["id"]] = export
             if key:

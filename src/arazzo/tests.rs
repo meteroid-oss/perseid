@@ -112,9 +112,12 @@ fn the_fixture_compiles() {
     assert_eq!(
         create["success"],
         json!([
-            { "subject": "status", "op": "==", "value": 201 },
-            { "subject": "body", "pointer": "/currency", "op": "==", "value": "EUR" },
-            { "subject": "body", "pointer": "/balance", "op": ">=", "value": 0 },
+            { "text": "$statusCode == 201",
+              "any": [[{ "subject": "status", "op": "==", "value": 201 }]] },
+            { "text": "$response.body#/currency == 'EUR'",
+              "any": [[{ "subject": "body", "pointer": "/currency", "op": "==", "value": "EUR" }]] },
+            { "text": "$response.body#/balance >= 0",
+              "any": [[{ "subject": "body", "pointer": "/balance", "op": ">=", "value": 0 }]] },
         ])
     );
     assert_eq!(
@@ -137,13 +140,19 @@ fn the_fixture_compiles() {
         json!([{ "name": "customer", "value": { "$expr": "steps.create.outputs.id" } }])
     );
 
-    let poll = &workflows[2]["steps"][2];
+    let poll = &workflows[2]["steps"][3];
     assert_eq!(poll["retry"], json!({ "after_ms": 100, "limit": 10 }));
     assert_eq!(
         workflows[2]["steps"][1]["sdk"]["header_args"][0]["name"],
         "Idempotency-Key"
     );
 
+    assert!(
+        workflows[3]["inputs"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({ "name": "rows", "env": "ROWS", "text": false }))
+    );
     let complete = &workflows[3]["steps"][2]["http"];
     assert_eq!(complete["method"], "POST");
     assert_eq!(complete["path"], "/testing/exports/{export_id}/complete");
@@ -179,9 +188,46 @@ fn unused_inputs_need_no_value() {
       - stepId: list
         operationId: listCustomers
         parameters: [{ name: limit, in: query, value: $inputs.count }]"#;
+    let out = compiled_with(&[document(steps)], &[]).unwrap();
     assert_eq!(
-        error(steps),
-        "t.arazzo.yaml: workflow `flow`: input `count` has no default, and is not a plain string: give it a `default`"
+        out["workflows"][0]["inputs"],
+        json!([{ "name": "count", "env": "COUNT", "text": false }]),
+        "read from the environment"
+    );
+}
+
+#[test]
+fn criteria_combine_clauses_compare_expressions_and_read_headers() {
+    let steps = format!(
+        "{CREATE}\n        successCriteria:\n          - condition: \"$statusCode == 201 || $statusCode == 409 && $response.header.X-Replayed == 'true'\"\n      - stepId: get\n        operationId: getCustomer\n        parameters: [{{ name: customer_id, in: path, value: $steps.create.outputs.id }}]\n        successCriteria:\n          - condition: $response.body#/id == $steps.create.outputs.id\n          - condition: $response.body#/tags/length > 0\n        outputs:\n          request: $response.header.Request-Id"
+    );
+    let out = compiled_with(&[document(&steps)], &[]).unwrap();
+    let steps = &out["workflows"][0]["steps"];
+    assert_eq!(
+        steps[0]["success"][0]["any"],
+        json!([
+            [{ "subject": "status", "op": "==", "value": 201 }],
+            [
+                { "subject": "status", "op": "==", "value": 409 },
+                { "subject": "header", "name": "x-replayed", "op": "==", "value": "true" },
+            ],
+        ])
+    );
+    assert_eq!(
+        steps[1]["success"][0]["any"][0][0]["value"],
+        json!({ "$expr": "steps.create.outputs.id" })
+    );
+    assert_eq!(
+        steps[1]["success"][1]["any"][0][0]["pointer"],
+        "/tags/length"
+    );
+    assert_eq!(
+        steps[1]["outputs"][0],
+        json!({ "name": "request", "subject": "header", "header": "request-id" })
+    );
+    assert_eq!(
+        split_outside_quotes("$response.body#/a == '||' || $statusCode == 1", "||"),
+        ["$response.body#/a == '||' ", " $statusCode == 1"]
     );
 }
 
@@ -206,16 +252,20 @@ fn what_is_not_supported_is_named_with_its_workflow_and_step() {
             "`context` of a success criterion is not supported in workflows",
         ),
         (
-            "operationId: listCustomers\n        successCriteria: [{ condition: $response.header.X-Id == 'a' }]",
-            "success criterion `$response.header.X-Id == 'a'` is not `$statusCode <op> <number>` or `$response.body#/<json-pointer> <op> <literal>`",
+            "operationId: listCustomers\n        successCriteria: [{ condition: $request.header.X-Id == 'a' }]",
+            "success criterion `$request.header.X-Id == 'a'` is not `<subject> <op> <value>`, the subject `$statusCode`, `$response.body#/<json-pointer>` or `$response.header.<name>`, the value a literal or an expression",
+        ),
+        (
+            "operationId: listCustomers\n        successCriteria: [{ condition: $statusCode == $url }]",
+            "`$url` is not supported in workflows, which read `$inputs.<name>` and `$steps.<id>.outputs.<name>`",
         ),
         (
             "operationId: listCustomers\n        successCriteria: [{ condition: $response.body#/data < 'b' }]",
             "success criterion `$response.body#/data < 'b'` orders a value other than a number",
         ),
         (
-            "operationId: listCustomers\n        outputs: { h: $response.header.X-Id }",
-            "output `h` is \"$response.header.X-Id\": outputs are `$statusCode` or `$response.body#/<json-pointer>`",
+            "operationId: listCustomers\n        outputs: { h: $request.header.X-Id }",
+            "output `h` is \"$request.header.X-Id\": outputs are `$statusCode`, `$response.body#/<json-pointer>` or `$response.header.<name>`",
         ),
         (
             "operationId: listCustomers\n        parameters: [{ name: limit, in: query, value: $url }]",
@@ -266,8 +316,8 @@ fn what_is_not_supported_is_named_with_its_workflow_and_step() {
             "output `m` reads `/reason`, which no response of `deleteCustomer` has: `` (Error) has no property `reason`",
         ),
         (
-            "operationId: listCustomers\n        successCriteria: [{ condition: $response.body#/data/length == 0 }]",
-            "a success criterion reads `/data/length`, which no response of `listCustomers` has: `/data` is a list, and `length` no index",
+            "operationId: listCustomers\n        successCriteria: [{ condition: $response.body#/data/size == 0 }]",
+            "a success criterion reads `/data/size`, which no response of `listCustomers` has: `/data` is a list, and `size` no index nor `length`",
         ),
         (
             "operationId: listCustomers\n        outputs: { c: $response.body#/data/0/currency/code }",

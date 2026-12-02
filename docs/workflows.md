@@ -19,6 +19,9 @@ ACME_TEST_BASE_URL=https://sandbox.acme.com ACME_TEST_API_KEY=sk_test_... npm te
   `env_prefix` under `[context]`.
 - They are separate from the SDK's own `<ENV_PREFIX>_API_KEY`, so that running the tests never
   sends a workflow to a server by accident.
+- An input without a `default` or example is read from `<ENV_PREFIX>_TEST_INPUT_<NAME>`, such as
+  a date a script computes: `ACME_TEST_INPUT_MONTHS_AGO_2=2026-10-01`. Its text when the input is
+  a string, else the JSON it holds. A plain string input is made unique instead.
 - They come with the [generated tests](languages.md#tests): `tests = false` leaves them out.
 - Generation fails on anything outside the subset below, naming the file, workflow and step, for
   every workflow at once.
@@ -74,18 +77,18 @@ workflows:
 | `parameters` | `in: path`, `query` and `header`, of scalar, enum or list-of-scalar types |
 | `requestBody` | A JSON `payload`. A named object schema for operations of the spec |
 | Values | Literal JSON. `$inputs.<name>` and `$steps.<id>.outputs.<name>` replace any scalar, whole or inside text: `"ref-{$inputs.alias}"` |
-| `inputs` | A schema of `properties`, inline or a `$ref` to `#/components/inputs/<name>`. Each takes its `default` or first example; a plain string without one (no `format` nor `enum`) is made unique on each run |
-| `outputs` | `$statusCode`, `$response.body`, `$response.body#/<json-pointer>`. A pointer must fit the schema of a response the operation declares, success or error |
-| `successCriteria` | `simple` conditions: `$statusCode == 201`, `$response.body#/<json-pointer> <op> <literal>` with `==`, `!=`, and `<`, `<=`, `>`, `>=` for numbers. Literals are JSON, or text in single quotes |
+| `inputs` | A schema of `properties`, inline or a `$ref` to `#/components/inputs/<name>`. Each takes its `default` or first example. Without one, a plain string (no `format` nor `enum`) is made unique on each run, and any other is read from the environment |
+| `outputs` | `$statusCode`, `$response.body`, `$response.body#/<json-pointer>`, `$response.header.<name>` |
+| `successCriteria` | `simple` conditions: `<subject> <op> <value>`, joined by `&&`, then `\|\|` (no parentheses). The subject is `$statusCode`, `$response.body#/<json-pointer>` or `$response.header.<name>`; the operator `==`, `!=`, or `<`, `<=`, `>`, `>=` for numbers; the value a literal (JSON, or text in single quotes) or an expression. A header equals the scalar it spells: `$response.header.Idempotent-Replayed == true` |
+| JSON pointers | RFC 6901, and `/length` after a list, its number of items, as Redocly Respect reads it. A pointer must fit the schema of a response the operation declares, success or error |
 | `onFailure` | One `retry` action: `retryAfter` seconds (0 by default), `retryLimit` retries (1 by default) |
 | Workflow `outputs` | Checked, not used by the tests |
 
 Anything else fails generation: `operationPath`, `workflowId` and `dependsOn`, `onSuccess`, `goto`
-and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criteria, `||` and `&&`,
-an expression on the right of a criterion, `$response.header`, `$url` and other expressions,
-pointer extensions such as `/length`, workflow `parameters`, `components` other than `inputs`, cookie
-parameters, non-JSON bodies, and operations the SDK leaves out with `exclude`, `only` or
-`x-internal`.
+and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criteria, parentheses in
+conditions, `$request.*`, `$url` and other expressions, workflow `parameters`, `components` other
+than `inputs`, cookie parameters, non-JSON bodies, and operations the SDK leaves out with
+`exclude`, `only` or `x-internal`.
 
 ## How a step runs
 
@@ -96,7 +99,8 @@ parameters, non-JSON bodies, and operations the SDK leaves out with `exclude`, `
   meant for endpoints only test servers have: resetting state, advancing a clock.
 - The response body a criterion or output reads is the model the SDK decoded, encoded again by
   the SDK's serializer. A field the model drops does not reach the test. A failed call answers
-  with its error's status and body.
+  with its error's status, body and headers.
+- Rust's paginated calls do not expose their response: their status reads 200, without headers.
 - Without `successCriteria`, a step needs a 2xx status.
 - A step failing its criteria is retried when `onFailure` says so, else the test fails with the
   step, the criterion and the response.

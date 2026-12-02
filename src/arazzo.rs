@@ -9,6 +9,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
+use heck::ToShoutySnakeCase as _;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -317,18 +318,9 @@ fn workflow(workflow: &Value, sources: &mut Sources, spec: &Spec, at: &At) -> Re
     }
     // Inputs no expression reads need no value.
     let used = used_inputs(&steps);
-    let inputs: Vec<Value> = inputs
-        .into_iter()
+    let inputs: Vec<Value> = (inputs.into_iter())
         .filter(|i| used.contains(i["name"].as_str().unwrap_or_default()))
-        .map(|i| match i.get("missing") {
-            Some(reason) => bail!(
-                "{at}: input `{}` {}: give it a `default`",
-                i["name"].as_str().unwrap_or_default(),
-                reason.as_str().unwrap_or_default()
-            ),
-            None => Ok(i),
-        })
-        .collect::<Result<_>>()?;
+        .collect();
     Ok(json!({
         "id": at.workflow,
         "file": at.file,
@@ -370,7 +362,12 @@ fn inputs(schema: &Value, doc: &Value, at: &At) -> Result<Vec<Value>> {
             {
                 json!({ "name": name, "unique": true })
             }
-            None => json!({ "name": name, "missing": "has no default, and is not a plain string" }),
+            // Read from `<ENV_PREFIX>_TEST_INPUT_<ENV>`: as is when text, else as JSON.
+            None => json!({
+                "name": name,
+                "env": name.to_shouty_snake_case(),
+                "text": property["type"].as_str().unwrap_or("string") == "string",
+            }),
         };
         inputs.push(input);
     }
@@ -486,27 +483,28 @@ fn step(step: &Value, sources: &mut Sources, spec: &Spec, scope: &Scope, at: &At
     };
     let mut success = Vec::new();
     for criterion in array(&step["successCriteria"]) {
-        let criterion = self::criterion(criterion, at)?;
-        if criterion["subject"] == "body" {
-            json_body(
-                "a success criterion",
-                criterion["pointer"].as_str().unwrap_or_default(),
-            )?;
+        let criterion = self::criterion(criterion, scope, at)?;
+        for clause in array(&criterion["any"]).iter().flat_map(array) {
+            if clause["subject"] == "body" {
+                let pointer = clause["pointer"].as_str().unwrap_or_default();
+                json_body("a success criterion", pointer)?;
+            }
         }
         success.push(criterion);
     }
     let mut outputs = Vec::new();
     for (name, expression) in step["outputs"].as_object().into_iter().flatten() {
         let source = expression.as_str().unwrap_or_default();
-        let output = match source {
-            "$statusCode" => json!({ "name": name, "subject": "status" }),
+        let output = match (source, header_name(source)) {
+            ("$statusCode", _) => json!({ "name": name, "subject": "status" }),
+            (_, Some(header)) => json!({ "name": name, "subject": "header", "header": header }),
             _ => match body_pointer(source) {
                 Some(pointer) => {
                     json_body(&format!("output `{name}`"), &pointer)?;
                     json!({ "name": name, "subject": "body", "pointer": pointer })
                 }
                 None => bail!(
-                    "{at}: output `{name}` is {expression}: outputs are `$statusCode` or `$response.body#/<json-pointer>`"
+                    "{at}: output `{name}` is {expression}: outputs are `$statusCode`, `$response.body#/<json-pointer>` or `$response.header.<name>`"
                 ),
             },
         };
@@ -742,9 +740,13 @@ fn walk(types: &Value, ty: &Value, tokens: &[String], at: &str) -> Result<(), St
     };
     let next = format!("{at}/{token}");
     match ty["id"].as_str().unwrap_or_default() {
+        // `length`, as Redocly Respect reads it: the number of items.
+        "List" | "Set" if token == "length" && rest.is_empty() => Ok(()),
         "List" | "Set" => match token.parse::<usize>() {
             Ok(_) => walk(types, &ty["inner"], rest, &next),
-            Err(_) => Err(format!("`{at}` is a list, and `{token}` no index")),
+            Err(_) => Err(format!(
+                "`{at}` is a list, and `{token}` no index nor `length`"
+            )),
         },
         "Map" => walk(types, &ty["value_ty"], rest, &next),
         "Nullable" => walk(types, &ty["inner"], rest, at),
@@ -921,8 +923,10 @@ fn http_auth(api: &Api) -> Result<Value> {
     })
 }
 
-/// `{subject: "status" | "body", pointer?, op, value}` of a `simple` success criterion.
-fn criterion(criterion: &Value, at: &At) -> Result<Value> {
+/// `{text, any}` of a `simple` success criterion: it holds when every clause of one of the
+/// `any` groups holds, `||` separating groups and `&&` clauses. A clause is `{subject: "status" |
+/// "body" | "header", pointer | name, op, value}`, its value a literal or an expression.
+fn criterion(criterion: &Value, scope: &Scope, at: &At) -> Result<Value> {
     only(criterion, &["condition", "type"], "a success criterion", at)?;
     let condition = criterion["condition"].as_str().unwrap_or_default();
     ensure!(
@@ -930,36 +934,88 @@ fn criterion(criterion: &Value, at: &At) -> Result<Value> {
         "{at}: success criterion `{condition}` is of type {}, workflows read `simple` ones",
         criterion["type"]
     );
+    let mut any = Vec::new();
+    for group in split_outside_quotes(condition, "||") {
+        let clauses = split_outside_quotes(group, "&&")
+            .into_iter()
+            .map(|clause| self::clause(clause.trim(), condition, scope, at))
+            .collect::<Result<Vec<_>>>()?;
+        any.push(clauses);
+    }
+    Ok(json!({ "text": condition, "any": any }))
+}
+
+/// `text` split at each `separator` outside quotes.
+fn split_outside_quotes<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
+    let mut parts = Vec::new();
+    let (mut quote, mut start, mut i) = (None, 0, 0);
+    while i < text.len() {
+        let c = text[i..].chars().next().unwrap();
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if text[i..].starts_with(separator) => {
+                parts.push(&text[start..i]);
+                start = i + separator.len();
+                i = start;
+                continue;
+            }
+            None => {}
+        }
+        i += c.len_utf8();
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+fn clause(clause: &str, condition: &str, scope: &Scope, at: &At) -> Result<Value> {
     let unsupported = || {
         anyhow::anyhow!(
-            "{at}: success criterion `{condition}` is not `$statusCode <op> <number>` or `$response.body#/<json-pointer> <op> <literal>`"
+            "{at}: success criterion `{condition}` is not `<subject> <op> <value>`, the subject `$statusCode`, `$response.body#/<json-pointer>` or `$response.header.<name>`, the value a literal or an expression"
         )
     };
-    let quote = condition.find(['"', '\'']).unwrap_or(condition.len());
+    let quote = clause.find(['"', '\'']).unwrap_or(clause.len());
     let (index, op) = ["==", "!=", "<=", ">=", "<", ">"]
         .iter()
-        .filter_map(|op| Some((condition[..quote].find(op)?, *op)))
+        .filter_map(|op| Some((clause[..quote].find(op)?, *op)))
         .min_by_key(|(index, op)| (*index, std::cmp::Reverse(op.len())))
         .ok_or_else(unsupported)?;
-    let subject = condition[..index].trim();
-    let value = literal(condition[index + op.len()..].trim()).ok_or_else(unsupported)?;
-    let mut out = match subject {
-        "$statusCode" => json!({ "subject": "status" }),
+    let subject = clause[..index].trim();
+    let right = clause[index + op.len()..].trim();
+    let value = match right.starts_with('$') {
+        true => json!({ "$expr": expression(right, scope, at)? }),
+        false => literal(right).ok_or_else(unsupported)?,
+    };
+    let mut out = match (subject, header_name(subject)) {
+        ("$statusCode", _) => json!({ "subject": "status" }),
+        (_, Some(name)) => json!({ "subject": "header", "name": name }),
         _ => {
             json!({ "subject": "body", "pointer": body_pointer(subject).ok_or_else(unsupported)? })
         }
     };
+    let literal = !is_expression(&value);
     ensure!(
-        value.is_number() || !(op.contains('<') || op.contains('>')),
+        !literal || value.is_number() || !(op.contains('<') || op.contains('>')),
         "{at}: success criterion `{condition}` orders a value other than a number"
     );
     ensure!(
-        out["subject"] == "body" || value.is_number(),
+        !literal || out["subject"] != "status" || value.is_number(),
         "{at}: success criterion `{condition}` compares the status with something else than a number"
     );
     out["op"] = op.into();
     out["value"] = value;
     Ok(out)
+}
+
+/// The lowercase name of the header `$response.header.<name>` reads.
+fn header_name(expression: &str) -> Option<String> {
+    let name = expression.strip_prefix("$response.header.")?;
+    (!name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
+    .then(|| name.to_ascii_lowercase())
 }
 
 /// The JSON pointer of `$response.body` or `$response.body#/<pointer>`.

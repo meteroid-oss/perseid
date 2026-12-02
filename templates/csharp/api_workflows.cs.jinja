@@ -7,7 +7,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Globalization;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -49,11 +51,19 @@ public class ArazzoWorkflowsTests
         ),
     };
 
-    /// <summary>The status and JSON body of a response.</summary>
-    private sealed record Result(int Status, JsonNode? Body);
+    /// <summary>The status, JSON body and headers, by lowercase name, of a response.</summary>
+    private sealed record Result(int Status, JsonNode? Body, Dictionary<string, string> Headers);
 
-    /// <summary>A success criterion: its subject, pointer, operator and value.</summary>
-    private sealed record Criterion(string Subject, string Pointer, string Op, JsonNode? Value);
+    private static Dictionary<string, string> HeadersOf(params HttpHeaders?[] all)
+    {
+        var headers = new Dictionary<string, string>();
+        foreach (var (name, values) in all.Where(h => h is not null).SelectMany(h => h!))
+        {
+            headers[name.ToLowerInvariant()] = string.Join(", ", values);
+        }
+        return headers;
+    }
+
 
     private static {{ sdk.client_name }}Client NewClient() =>
         new(ApiKey, new {{ sdk.client_name }}ClientOptions { BaseUrl = BaseUrl });
@@ -104,42 +114,88 @@ public class ArazzoWorkflowsTests
             {
                 JsonObject map => map[key],
                 JsonArray list when int.TryParse(key, out var i) && i >= 0 && i < list.Count => list[i],
+                JsonArray list when key == "length" => JsonValue.Create(list.Count),
                 _ => null,
             };
         }
         return value?.DeepClone();
     }
 
-    /// <summary>Why the response fails <paramref name="criteria"/>, or null. Without criteria, it needs a 2xx status.</summary>
-    private static string? Failure(Result result, List<Criterion> criteria)
+    /// <summary>A number, from a number or numeric text.</summary>
+    private static decimal? Number(JsonNode? value)
     {
-        if (criteria.Count == 0)
+        var text = value?.GetValueKind() switch
+        {
+            JsonValueKind.Number => value.ToJsonString(),
+            JsonValueKind.String => value.GetValue<string>(),
+            _ => null,
+        };
+        return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : null;
+    }
+
+    /// <summary>Whether JSON <paramref name="a"/> equals <paramref name="b"/>, text equalling the scalar it spells, as headers do.</summary>
+    private static bool Same(JsonNode? a, JsonNode? b)
+    {
+        var (ka, kb) = (a?.GetValueKind(), b?.GetValueKind());
+        bool Scalar(JsonValueKind? k) => k is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False;
+        if (ka == JsonValueKind.Number && kb == JsonValueKind.Number)
+        {
+            return Number(a) == Number(b);
+        }
+        if (ka == JsonValueKind.String && Scalar(kb) || kb == JsonValueKind.String && Scalar(ka))
+        {
+            return Text(a) == Text(b);
+        }
+        return JsonNode.DeepEquals(a, b);
+    }
+
+    /// <summary>Why the response fails <paramref name="criteria"/>, or null. Without criteria, it needs a 2xx status.</summary>
+    private static string? Failure(Result result, JsonNode? criteria)
+    {
+        var list = criteria!.AsArray();
+        if (list.Count == 0)
         {
             return result.Status is >= 200 and < 300 ? null : $"status {result.Status}: {Text(result.Body)}";
         }
-        foreach (var c in criteria)
+        foreach (var criterion in list)
         {
-            var status = c.Subject == "status";
-            var found = status ? JsonValue.Create(result.Status) : Pointer(result.Body, c.Pointer);
-            decimal? n = found is JsonValue fv && fv.TryGetValue(out decimal fd) ? fd : null;
-            decimal? e = c.Value is JsonValue ev && ev.TryGetValue(out decimal ed) ? ed : null;
-            var same = n is not null && e is not null ? n == e : JsonNode.DeepEquals(found, c.Value);
-            var ok = c.Op switch
+            string? reason = null;
+            bool Holds(JsonNode clause)
             {
-                "==" => same,
-                "!=" => !same,
-                "<" => n < e,
-                "<=" => n <= e,
-                ">" => n > e,
-                _ => n >= e,
-            };
-            if (!ok)
+                var found = (string?)clause["subject"] switch
+                {
+                    "status" => JsonValue.Create(result.Status),
+                    "header" => result.Headers.TryGetValue((string)clause["name"]!, out var h) ? JsonValue.Create(h) : null,
+                    _ => Pointer(result.Body, (string)clause["pointer"]!),
+                };
+                var expected = clause["value"];
+                var (n, e) = (Number(found), Number(expected));
+                var ok = (string?)clause["op"] switch
+                {
+                    "==" => Same(found, expected),
+                    "!=" => !Same(found, expected),
+                    "<" => n < e,
+                    "<=" => n <= e,
+                    ">" => n > e,
+                    _ => n >= e,
+                };
+                reason ??= ok ? null : $"found {Text(found)}";
+                return ok;
+            }
+            if (!criterion!["any"]!.AsArray().Any(group => group!.AsArray().All(clause => Holds(clause!))))
             {
-                var what = status ? "$statusCode" : "$response.body#" + c.Pointer;
-                return $"{what} is {Text(found)}, not {c.Op} {Text(c.Value)} (status {result.Status}, body {Text(result.Body)})";
+                return $"`{criterion["text"]}` is false: {reason} (status {result.Status}, body {Text(result.Body)})";
             }
         }
         return null;
+    }
+
+    /// <summary>The input of the environment variable <paramref name="name"/>: its text, or the JSON it holds.</summary>
+    private static JsonNode? Input(string name, bool text)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        Assert.True(value is not null, $"set {name}: the workflow reads it, and it has no default");
+        return text ? JsonValue.Create(value) : Parse(value!);
     }
 
     /// <summary>The JSON <paramref name="value"/> as a <paramref name="type"/>, a scalar as its text when the type is text.</summary>
@@ -195,7 +251,7 @@ public class ArazzoWorkflowsTests
                 data = data.GetType().GetProperty("Body")!.GetValue(data);
             }
             var body = data is null ? null : JsonSerializer.SerializeToNode(data, data.GetType(), Json);
-            return new Result((int)response.StatusCode, body);
+            return new Result((int)response.StatusCode, body, HeadersOf(response.Headers, response.ContentHeaders));
         }
         catch (ApiException error)
         {
@@ -208,7 +264,7 @@ public class ArazzoWorkflowsTests
             {
                 body = JsonValue.Create(error.Body);
             }
-            return new Result((int)error.StatusCode, body);
+            return new Result((int)error.StatusCode, body, HeadersOf(error.Headers));
         }
     }
 
@@ -238,22 +294,23 @@ public class ArazzoWorkflowsTests
         using var http = new HttpClient();
         using var response = await http.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
+        var received = HeadersOf(response.Headers, response.Content.Headers);
         if (text.Length == 0)
         {
-            return new Result((int)response.StatusCode, null);
+            return new Result((int)response.StatusCode, null, received);
         }
         try
         {
-            return new Result((int)response.StatusCode, JsonNode.Parse(text));
+            return new Result((int)response.StatusCode, JsonNode.Parse(text), received);
         }
         catch (JsonException)
         {
-            return new Result((int)response.StatusCode, JsonValue.Create(text));
+            return new Result((int)response.StatusCode, JsonValue.Create(text), received);
         }
     }
 
     /// <summary>Runs <paramref name="call"/> until its response meets <paramref name="criteria"/>, <paramref name="limit"/> more times at most.</summary>
-    private static async Task<Result> Step(string id, Func<Task<Result>> call, List<Criterion> criteria, int afterMs, int limit)
+    private static async Task<Result> Step(string id, Func<Task<Result>> call, JsonNode? criteria, int afterMs, int limit)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -282,7 +339,7 @@ public class ArazzoWorkflowsTests
         var ctx = new Dictionary<string, JsonNode?>();
         Result result;
 {%- for input in w.inputs %}
-        ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}JsonValue.Create(Unique({{ input.name | tojson }})){% else %}Parse({{ input.value | tojson | tojson }}){% endif %};
+        ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}JsonValue.Create(Unique({{ input.name | tojson }})){% elif input.env %}Input("{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "true" if input.text else "false" }}){% else %}Parse({{ input.value | tojson | tojson }}){% endif %};
 {%- endfor %}
 {%- for s in w.steps %}
 {%- if s.sdk %}
@@ -309,10 +366,10 @@ public class ArazzoWorkflowsTests
             new List<(string, JsonNode?)> { {%- for arg in s.http.headers %}({{ arg.name | tojson }}, {{ value(arg.value) }}){% if not loop.last %}, {% endif %}{% endfor -%} },
             {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}null{% endif %}),
 {%- endif %}
-            new List<Criterion> { {%- for c in s.success %}new({{ c.subject | tojson }}, {{ (c.pointer or "") | tojson }}, "{{ c.op }}", Parse({{ c.value | tojson | tojson }})){% if not loop.last %}, {% endif %}{% endfor -%} },
+            {{ value(s.success) }},
             {{ s.retry.after_ms if s.retry else 0 }}, {{ s.retry.limit if s.retry else 0 }});
 {%- for o in s.outputs %}
-        ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}JsonValue.Create(result.Status){% else %}Pointer(result.Body, {{ o.pointer | tojson }}){% endif %};
+        ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}JsonValue.Create(result.Status){% elif o.subject == "header" %}(result.Headers.TryGetValue({{ o.header | tojson }}, out var h{{ loop.index }}) ? JsonValue.Create(h{{ loop.index }}) : null){% else %}Pointer(result.Body, {{ o.pointer | tojson }}){% endif %};
 {%- endfor %}
 {%- endfor %}
         _ = result;

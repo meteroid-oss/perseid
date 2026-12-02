@@ -13,7 +13,8 @@ trap 'kill $mock; rm -f "$url"' EXIT
 while [ ! -s "$url" ]; do sleep 0.1; done
 SHOP_TEST_BASE_URL=$(cat "$url")
 SHOP_TEST_API_KEY=test-key
-export SHOP_TEST_BASE_URL SHOP_TEST_API_KEY
+SHOP_TEST_INPUT_ROWS=42
+export SHOP_TEST_BASE_URL SHOP_TEST_API_KEY SHOP_TEST_INPUT_ROWS
 case $lang in
   typescript) npx tsc -p tsconfig.test.json && cd dist-test && node --test tests/api/workflows.arazzo.test.js ;;
   python) uv run python -m unittest tests.test_arazzo_workflows -v ;;

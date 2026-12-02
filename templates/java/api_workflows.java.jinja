@@ -28,6 +28,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.Locale;
+import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -46,29 +48,16 @@ class ArazzoWorkflowsTest {
     private static final String API_KEY = System.getenv("{{ sdk.env_prefix }}_TEST_API_KEY");
     private static final ObjectMapper JSON = Utils.getObjectMapper();
 
-    /** The status and JSON body of a response. */
+    /** The status, JSON body and headers, by lowercase name, of a response. */
     private static final class Result {
         final int status;
         final Object body;
+        final Map<String, String> headers = new HashMap<>();
 
-        Result(int status, Object body) {
+        Result(int status, Object body, Headers headers) {
             this.status = status;
             this.body = body;
-        }
-    }
-
-    /** A success criterion: its subject, pointer, operator and value. */
-    private static final class Criterion {
-        final String subject;
-        final String pointer;
-        final String op;
-        final Object value;
-
-        Criterion(String subject, String pointer, String op, Object value) {
-            this.subject = subject;
-            this.pointer = pointer;
-            this.op = op;
-            this.value = value;
+            headers.toMultimap().forEach((name, values) -> this.headers.put(name.toLowerCase(Locale.ROOT), String.join(", ", values)));
         }
     }
 
@@ -142,6 +131,8 @@ class ArazzoWorkflowsTest {
                 value = ((Map<?, ?>) value).get(key);
             } else if (value instanceof List<?> && key.matches("\\d+") && Integer.parseInt(key) < ((List<?>) value).size()) {
                 value = ((List<?>) value).get(Integer.parseInt(key));
+            } else if (value instanceof List<?> && key.equals("length")) {
+                value = ((List<?>) value).size();
             } else {
                 return null;
             }
@@ -167,38 +158,106 @@ class ArazzoWorkflowsTest {
         return value;
     }
 
+    /** A number, from a number or numeric text. */
+    private static BigDecimal number(Object value) {
+        if (value instanceof BigDecimal) {
+            return (BigDecimal) value;
+        }
+        if (value instanceof String) {
+            try {
+                return new BigDecimal(((String) value).trim()).stripTrailingZeros();
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** Whether JSON {@code a} equals {@code b}, text equalling the scalar it spells, as headers do. */
+    private static boolean same(Object a, Object b) {
+        boolean aScalar = a instanceof BigDecimal || a instanceof Boolean;
+        boolean bScalar = b instanceof BigDecimal || b instanceof Boolean;
+        if (a instanceof String && bScalar || b instanceof String && aScalar) {
+            return text(a instanceof BigDecimal ? ((BigDecimal) a).toPlainString() : a)
+                    .equals(text(b instanceof BigDecimal ? ((BigDecimal) b).toPlainString() : b));
+        }
+        return Objects.equals(a, b);
+    }
+
+    private static boolean holds(Result result, Map<?, ?> clause, String[] reason) {
+        Object subject = clause.get("subject");
+        Object found;
+        if ("status".equals(subject)) {
+            found = plain(result.status);
+        } else if ("header".equals(subject)) {
+            found = result.headers.get((String) clause.get("name"));
+        } else {
+            found = plain(pointer(result.body, (String) clause.get("pointer")));
+        }
+        Object expected = plain(clause.get("value"));
+        BigDecimal n = number(found);
+        BigDecimal e = number(expected);
+        int order = n != null && e != null ? n.compareTo(e) : 0;
+        boolean ordered = n != null && e != null;
+        Object op = clause.get("op");
+        boolean ok;
+        if ("==".equals(op)) {
+            ok = same(found, expected);
+        } else if ("!=".equals(op)) {
+            ok = !same(found, expected);
+        } else if ("<".equals(op)) {
+            ok = ordered && order < 0;
+        } else if ("<=".equals(op)) {
+            ok = ordered && order <= 0;
+        } else if (">".equals(op)) {
+            ok = ordered && order > 0;
+        } else {
+            ok = ordered && order >= 0;
+        }
+        if (!ok && reason[0] == null) {
+            reason[0] = "found " + text(found);
+        }
+        return ok;
+    }
+
     /** Why the response fails {@code criteria}, or null. Without criteria, it needs a 2xx status. */
-    private static String failure(Result result, List<Criterion> criteria) {
-        if (criteria.isEmpty()) {
+    private static String failure(Result result, Object criteria) {
+        List<?> list = (List<?>) criteria;
+        if (list.isEmpty()) {
             return result.status >= 200 && result.status < 300 ? null : "status " + result.status + ": " + text(result.body);
         }
-        for (Criterion c : criteria) {
-            boolean status = c.subject.equals("status");
-            Object found = plain(status ? (Object) result.status : pointer(result.body, c.pointer));
-            Object expected = plain(c.value);
-            boolean number = found instanceof BigDecimal && expected instanceof BigDecimal;
-            int order = number ? ((BigDecimal) found).compareTo((BigDecimal) expected) : 0;
-            boolean ok;
-            if (c.op.equals("==")) {
-                ok = Objects.equals(found, expected);
-            } else if (c.op.equals("!=")) {
-                ok = !Objects.equals(found, expected);
-            } else if (c.op.equals("<")) {
-                ok = number && order < 0;
-            } else if (c.op.equals("<=")) {
-                ok = number && order <= 0;
-            } else if (c.op.equals(">")) {
-                ok = number && order > 0;
-            } else {
-                ok = number && order >= 0;
+        for (Object item : list) {
+            Map<?, ?> criterion = (Map<?, ?>) item;
+            String[] reason = new String[1];
+            boolean any = false;
+            for (Object group : (List<?>) criterion.get("any")) {
+                boolean all = true;
+                for (Object clause : (List<?>) group) {
+                    if (!holds(result, (Map<?, ?>) clause, reason)) {
+                        all = false;
+                        break;
+                    }
+                }
+                if (all) {
+                    any = true;
+                    break;
+                }
             }
-            if (!ok) {
-                String what = status ? "$statusCode" : "$response.body#" + c.pointer;
-                return what + " is " + text(found) + ", not " + c.op + " " + text(expected)
+            if (!any) {
+                return "`" + criterion.get("text") + "` is false: " + reason[0]
                         + " (status " + result.status + ", body " + text(result.body) + ")";
             }
         }
         return null;
+    }
+
+    /** The input of the environment variable {@code name}: its text, or the JSON it holds. */
+    private static Object input(String name, boolean isText) {
+        String value = System.getenv(name);
+        if (value == null) {
+            fail("set " + name + ": the workflow reads it, and it has no default");
+        }
+        return isText ? value : json(value);
     }
 
     /** The JSON {@code value} as a {@code type}, a scalar as its text when the type is text. */
@@ -243,7 +302,7 @@ class ArazzoWorkflowsTest {
             if (page && data != null) {
                 data = data.getClass().getMethod("body").invoke(data);
             }
-            return new Result(response.statusCode(), data == null ? null : json(JSON.writeValueAsString(data)));
+            return new Result(response.statusCode(), data == null ? null : json(JSON.writeValueAsString(data)), response.headers());
         } catch (InvocationTargetException e) {
             if (e.getCause() instanceof ApiException) {
                 ApiException error = (ApiException) e.getCause();
@@ -253,7 +312,7 @@ class ArazzoWorkflowsTest {
                 } catch (JsonProcessingException notJson) {
                     body = error.body();
                 }
-                return new Result(error.statusCode(), body);
+                return new Result(error.statusCode(), body, error.headers());
             }
             throw new AssertionError(e.getCause());
         } catch (ReflectiveOperationException | JsonProcessingException e) {
@@ -282,12 +341,12 @@ class ArazzoWorkflowsTest {
         try (Response response = new OkHttpClient().newCall(request.build()).execute()) {
             String text = response.body() == null ? "" : response.body().string();
             if (text.isEmpty()) {
-                return new Result(response.code(), null);
+                return new Result(response.code(), null, response.headers());
             }
             try {
-                return new Result(response.code(), JSON.readValue(text, Object.class));
+                return new Result(response.code(), JSON.readValue(text, Object.class), response.headers());
             } catch (JsonProcessingException notJson) {
-                return new Result(response.code(), text);
+                return new Result(response.code(), text, response.headers());
             }
         } catch (java.io.IOException e) {
             throw new AssertionError(e);
@@ -295,7 +354,7 @@ class ArazzoWorkflowsTest {
     }
 
     /** Runs {@code call} until its response meets {@code criteria}, {@code limit} more times at most. */
-    private static Result step(String id, Supplier<Result> call, List<Criterion> criteria, long afterMs, int limit) {
+    private static Result step(String id, Supplier<Result> call, Object criteria, long afterMs, int limit) {
         for (int attempt = 0; ; attempt++) {
             Result result = call.get();
             String reason = failure(result, criteria);
@@ -334,7 +393,7 @@ class ArazzoWorkflowsTest {
         Map<String, Object> ctx = new HashMap<>();
         Result result;
 {%- for input in w.inputs %}
-        ctx.put({{ ("inputs." ~ input.name) | tojson }}, {% if input.unique %}unique({{ input.name | tojson }}){% else %}json({{ input.value | tojson | tojson }}){% endif %});
+        ctx.put({{ ("inputs." ~ input.name) | tojson }}, {% if input.unique %}unique({{ input.name | tojson }}){% elif input.env %}input("{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "true" if input.text else "false" }}){% else %}json({{ input.value | tojson | tojson }}){% endif %});
 {%- endfor %}
 {%- for s in w.steps %}
         result = step({{ s.id | tojson }}, () -> {%- if s.sdk %}
@@ -361,10 +420,10 @@ class ArazzoWorkflowsTest {
                 List.of({% for arg in s.http.headers %}new Object[] { {{- arg.name | tojson }}, {{ value(arg.value) -}} }{% if not loop.last %}, {% endif %}{% endfor %}),
                 {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}null{% endif %}),
 {%- endif %}
-                List.of({% for c in s.success %}new Criterion({{ c.subject | tojson }}, {{ (c.pointer or "") | tojson }}, "{{ c.op }}", json({{ c.value | tojson | tojson }})){% if not loop.last %}, {% endif %}{% endfor %}),
+                {{ value(s.success) }},
                 {{ s.retry.after_ms if s.retry else 0 }}, {{ s.retry.limit if s.retry else 0 }});
 {%- for o in s.outputs %}
-        ctx.put({{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}, {% if o.subject == "status" %}result.status{% else %}pointer(result.body, {{ o.pointer | tojson }}){% endif %});
+        ctx.put({{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}, {% if o.subject == "status" %}result.status{% elif o.subject == "header" %}result.headers.get({{ o.header | tojson }}){% else %}pointer(result.body, {{ o.pointer | tojson }}){% endif %});
 {%- endfor %}
 {%- endfor %}
     }

@@ -34,10 +34,19 @@ import (
 // wfContext holds the values expressions read: `inputs.<name>` and `steps.<id>.outputs.<name>`.
 type wfContext map[string]any
 
-// wfCriterion is a success criterion: its subject, pointer, operator and value.
-type wfCriterion struct {
-	subject, pointer, op string
-	value                any
+// wfResponse is a response: its status, JSON body and headers, by lowercase name.
+type wfResponse struct {
+	status  int
+	body    any
+	headers map[string]string
+}
+
+func wfHeaders(header http.Header) map[string]string {
+	out := map[string]string{}
+	for name, values := range header {
+		out[strings.ToLower(name)] = strings.Join(values, ", ")
+	}
+	return out
 }
 
 // wfClient is the client of the server at {{ sdk.env_prefix }}_TEST_BASE_URL, or skips the test.
@@ -119,6 +128,10 @@ func wfPointer(value any, pointer string) any {
 		case map[string]any:
 			value = node[key]
 		case []any:
+			if key == "length" {
+				value = json.Number(fmt.Sprint(len(node)))
+				continue
+			}
 			var index int
 			if _, err := fmt.Sscanf(key, "%d", &index); err != nil || index < 0 || index >= len(node) {
 				return nil
@@ -155,43 +168,115 @@ func wfPlain(value any) any {
 	return value
 }
 
-// wfFailure is why the response fails `criteria`, or "". Without criteria, it needs a 2xx status.
-func wfFailure(status int, body any, criteria []wfCriterion) string {
-	if len(criteria) == 0 {
+// wfNumber is a number, from a number or numeric text.
+func wfNumber(value any) (float64, bool) {
+	switch value := value.(type) {
+	case float64:
+		return value, true
+	case string:
+		var n float64
+		_, err := fmt.Sscanf(value, "%g", &n)
+		return n, err == nil && strings.TrimSpace(value) != ""
+	}
+	return 0, false
+}
+
+// wfSame reports whether JSON `a` equals `b`, text equalling the scalar it spells, as headers do.
+func wfSame(a, b any) bool {
+	_, aText := a.(string)
+	_, bText := b.(string)
+	scalar := func(v any) bool {
+		switch v.(type) {
+		case float64, bool:
+			return true
+		}
+		return false
+	}
+	if aText && scalar(b) || bText && scalar(a) {
+		return wfText(a) == wfText(b)
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// wfFailure is why `response` fails `criteria`, or "". Without criteria, it needs a 2xx status.
+func wfFailure(response wfResponse, criteria any) string {
+	status, body := response.status, response.body
+	list, _ := criteria.([]any)
+	if len(list) == 0 {
 		if status >= 200 && status < 300 {
 			return ""
 		}
 		return fmt.Sprintf("status %d: %s", status, wfText(body))
 	}
-	for _, c := range criteria {
-		var found any = float64(status)
-		what := "$statusCode"
-		if c.subject == "body" {
-			found, what = wfPlain(wfPointer(body, c.pointer)), "$response.body#"+c.pointer
+	for _, item := range list {
+		criterion := item.(map[string]any)
+		reason := ""
+		holds := false
+		for _, group := range criterion["any"].([]any) {
+			all := true
+			for _, c := range group.([]any) {
+				clause := c.(map[string]any)
+				var found any
+				switch clause["subject"] {
+				case "status":
+					found = float64(status)
+				case "header":
+					if value, ok := response.headers[clause["name"].(string)]; ok {
+						found = value
+					}
+				default:
+					found = wfPlain(wfPointer(body, clause["pointer"].(string)))
+				}
+				expected := wfPlain(clause["value"])
+				n, isNumber := wfNumber(found)
+				e, isExpected := wfNumber(expected)
+				ordered := isNumber && isExpected
+				var ok bool
+				switch clause["op"] {
+				case "==":
+					ok = wfSame(found, expected)
+				case "!=":
+					ok = !wfSame(found, expected)
+				case "<":
+					ok = ordered && n < e
+				case "<=":
+					ok = ordered && n <= e
+				case ">":
+					ok = ordered && n > e
+				default:
+					ok = ordered && n >= e
+				}
+				if !ok {
+					if reason == "" {
+						reason = "found " + wfText(found)
+					}
+					all = false
+					break
+				}
+			}
+			if all {
+				holds = true
+				break
+			}
 		}
-		expected := wfPlain(c.value)
-		n, isNumber := found.(float64)
-		e, _ := expected.(float64)
-		var ok bool
-		switch c.op {
-		case "==":
-			ok = reflect.DeepEqual(found, expected)
-		case "!=":
-			ok = !reflect.DeepEqual(found, expected)
-		case "<":
-			ok = isNumber && n < e
-		case "<=":
-			ok = isNumber && n <= e
-		case ">":
-			ok = isNumber && n > e
-		default:
-			ok = isNumber && n >= e
-		}
-		if !ok {
-			return fmt.Sprintf("%s is %s, not %s %s (status %d, body %s)", what, wfText(found), c.op, wfText(expected), status, wfText(body))
+		if !holds {
+			return fmt.Sprintf("`%s` is false: %s (status %d, body %s)", criterion["text"], reason, status, wfText(body))
 		}
 	}
 	return ""
+}
+
+// wfInput is the input of the environment variable `name`: its text, or the JSON it holds.
+func wfInput(t *testing.T, name string, text bool) any {
+	t.Helper()
+	value, ok := os.LookupEnv(name)
+	if !ok {
+		t.Fatalf("set %s: the workflow reads it, and it has no default", name)
+	}
+	if text {
+		return value
+	}
+	return wfJSON(t, value)
 }
 
 // wfConvert is the JSON `value` as a value of `typ`, through its JSON decoding.
@@ -218,7 +303,7 @@ func wfConvert(t *testing.T, value any, typ reflect.Type) reflect.Value {
 // wfSDKCall calls the SDK method `method` with `args`, then its options when `options` is not
 // nil, and returns the status and the JSON of the response the SDK decoded, also when it fails
 // with an API error. A page's JSON is that of the response it embeds.
-func wfSDKCall(t *testing.T, method any, args []any, options map[string]any, page bool) (int, any) {
+func wfSDKCall(t *testing.T, method any, args []any, options map[string]any, page bool) wfResponse {
 	t.Helper()
 	fn := reflect.ValueOf(method)
 	in := []reflect.Value{reflect.ValueOf(context.Background())}
@@ -246,10 +331,10 @@ func wfSDKCall(t *testing.T, method any, args []any, options map[string]any, pag
 		if len(apiErr.RawBody) > 0 && json.Valid(apiErr.RawBody) {
 			body = wfJSON(t, string(apiErr.RawBody))
 		}
-		return apiErr.StatusCode, body
+		return wfResponse{apiErr.StatusCode, body, wfHeaders(apiErr.Header)}
 	}
 	if len(out) == 1 {
-		return response.StatusCode, nil
+		return wfResponse{response.StatusCode, nil, wfHeaders(response.Header)}
 	}
 	data := out[0]
 	if page {
@@ -259,11 +344,11 @@ func wfSDKCall(t *testing.T, method any, args []any, options map[string]any, pag
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.StatusCode, wfJSON(t, string(encoded))
+	return wfResponse{response.StatusCode, wfJSON(t, string(encoded)), wfHeaders(response.Header)}
 }
 
 // wfHTTPCall calls an operation the SDK leaves out, with the SDK's base URL and credentials.
-func wfHTTPCall(t *testing.T, method, path string, query, headers [][2]any, body any) (int, any) {
+func wfHTTPCall(t *testing.T, method, path string, query, headers [][2]any, body any) wfResponse {
 	t.Helper()
 	apiKey := os.Getenv("{{ sdk.env_prefix }}_TEST_API_KEY")
 	_ = apiKey
@@ -313,22 +398,22 @@ func wfHTTPCall(t *testing.T, method, path string, query, headers [][2]any, body
 		t.Fatal(err)
 	}
 	if len(data) == 0 {
-		return resp.StatusCode, nil
+		return wfResponse{resp.StatusCode, nil, wfHeaders(resp.Header)}
 	}
 	if !json.Valid(data) {
-		return resp.StatusCode, string(data)
+		return wfResponse{resp.StatusCode, string(data), wfHeaders(resp.Header)}
 	}
-	return resp.StatusCode, wfJSON(t, string(data))
+	return wfResponse{resp.StatusCode, wfJSON(t, string(data)), wfHeaders(resp.Header)}
 }
 
 // wfStep runs `call` until its response meets `criteria`, `limit` more times at most.
-func wfStep(t *testing.T, id string, call func() (int, any), criteria []wfCriterion, after time.Duration, limit int) (int, any) {
+func wfStep(t *testing.T, id string, call func() wfResponse, criteria any, after time.Duration, limit int) wfResponse {
 	t.Helper()
 	for attempt := 0; ; attempt++ {
-		status, body := call()
-		reason := wfFailure(status, body, criteria)
+		response := call()
+		reason := wfFailure(response, criteria)
 		if reason == "" {
-			return status, body
+			return response
 		}
 		if attempt >= limit {
 			t.Fatalf("step %s: %s", id, reason)
@@ -353,13 +438,12 @@ var _ = []any{bytes.NewReader, io.ReadAll, url.Parse, time.Second}
 func TestArazzo_{{ go_export(w.id) }}(t *testing.T) {
 	client := wfClient(t)
 	ctx := wfContext{}
-	var status int
-	var body any
+	var response wfResponse
 {%- for input in w.inputs %}
-	ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}wfUnique({{ input.name | tojson }}){% else %}wfJSON(t, {{ text(input.value | tojson) }}){% endif %}
+	ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}wfUnique({{ input.name | tojson }}){% elif input.env %}wfInput(t, "{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "true" if input.text else "false" }}){% else %}wfJSON(t, {{ text(input.value | tojson) }}){% endif %}
 {%- endfor %}
 {%- for s in w.steps %}
-	status, body = wfStep(t, {{ s.id | tojson }}, func() (int, any) {
+	response = wfStep(t, {{ s.id | tojson }}, func() wfResponse {
 {%- if s.sdk %}
 {%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
 {%- set op = resource.operations[s.sdk.index] %}
@@ -378,11 +462,11 @@ func TestArazzo_{{ go_export(w.id) }}(t *testing.T) {
 {%- endfor %}
 		return wfHTTPCall(t, {{ s.http.method | tojson }}, path, [][2]any{ {%- for arg in s.http.query %}{ {{- arg.name | tojson }}, {{ value(arg.value) -}} }{% if not loop.last %}, {% endif %}{% endfor -%} }, [][2]any{ {%- for arg in s.http.headers %}{ {{- arg.name | tojson }}, {{ value(arg.value) -}} }{% if not loop.last %}, {% endif %}{% endfor -%} }, {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}nil{% endif %})
 {%- endif %}
-	}, []wfCriterion{ {%- for c in s.success %}{ {{- c.subject | tojson }}, {{ (c.pointer or "") | tojson }}, "{{ c.op }}", wfJSON(t, {{ text(c.value | tojson) -}}) }{% if not loop.last %}, {% endif %}{% endfor -%} }, {{ s.retry.after_ms if s.retry else 0 }}*time.Millisecond, {{ s.retry.limit if s.retry else 0 }})
+	}, {{ value(s.success) }}, {{ s.retry.after_ms if s.retry else 0 }}*time.Millisecond, {{ s.retry.limit if s.retry else 0 }})
 {%- for o in s.outputs %}
-	ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}status{% else %}wfPointer(body, {{ o.pointer | tojson }}){% endif %}
+	ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}response.status{% elif o.subject == "header" %}response.headers[{{ o.header | tojson }}]{% else %}wfPointer(response.body, {{ o.pointer | tojson }}){% endif %}
 {%- endfor %}
 {%- endfor %}
-	_, _, _ = status, body, ctx
+	_, _ = response, ctx
 }
 {%- endfor %}
