@@ -320,6 +320,15 @@ class ArazzoWorkflowsTest {
         }
     }
 
+    /** How long a call of another source description may take: {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow. */
+    private static java.time.Duration httpTimeout() {
+        try {
+            return java.time.Duration.ofMillis((long) (Double.parseDouble(System.getenv("{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT")) * 1000));
+        } catch (NullPointerException | NumberFormatException e) {
+            return java.time.Duration.ofMinutes(10);
+        }
+    }
+
     /** A call of an operation the SDK leaves out, with the SDK's base URL and credentials. */
     private static Result httpCall(String method, String path, List<Object[]> query, List<Object[]> headers, Object body) {
         HttpUrl.Builder url = Objects.requireNonNull(HttpUrl.parse(BASE_URL.replaceAll("/+$", "") + path)).newBuilder();
@@ -338,7 +347,8 @@ class ArazzoWorkflowsTest {
 {%- elif auth and auth.in == "header" %}
         request.header({{ auth.name | tojson }}, {{ auth.prefix | tojson }} + API_KEY);
 {%- endif %}
-        try (Response response = new OkHttpClient().newCall(request.build()).execute()) {
+        OkHttpClient http = new OkHttpClient.Builder().callTimeout(httpTimeout()).readTimeout(httpTimeout()).build();
+        try (Response response = http.newCall(request.build()).execute()) {
             String text = response.body() == null ? "" : response.body().string();
             if (text.isEmpty()) {
                 return new Result(response.code(), null, response.headers());

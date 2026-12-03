@@ -47,17 +47,24 @@ components:
     ExportFormat:
       type: string
       enum: [csv, json]
-    Export:
+    Resource:
       type: object
-      required: [id, customer_id, format, status]
+      required: [id]
       properties:
         id: { type: string }
-        customer_id: { type: string }
-        format: { $ref: "#/components/schemas/ExportFormat" }
-        status:
-          type: string
-          enum: [pending, done]
-        rows: { type: integer }
+    Export:
+      description: An `allOf` whose `id` comes from its base, which JSON pointers read through.
+      allOf:
+        - $ref: "#/components/schemas/Resource"
+        - type: object
+          required: [customer_id, format, status]
+          properties:
+            customer_id: { type: string }
+            format: { $ref: "#/components/schemas/ExportFormat" }
+            status:
+              type: string
+              enum: [pending, done]
+            rows: { type: integer }
     Error:
       type: object
       required: [message]

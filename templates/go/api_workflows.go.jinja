@@ -347,6 +347,17 @@ func wfSDKCall(t *testing.T, method any, args []any, options map[string]any, pag
 	return wfResponse{response.StatusCode, wfJSON(t, string(encoded)), wfHeaders(response.Header)}
 }
 
+// wfHTTPTimeout is how long a call of another source description may take:
+// {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10 minutes by default, as test endpoints such as a
+// clock's advance can be slow.
+func wfHTTPTimeout() time.Duration {
+	var seconds float64
+	if _, err := fmt.Sscanf(os.Getenv("{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT"), "%g", &seconds); err != nil || seconds <= 0 {
+		seconds = 600
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
+
 // wfHTTPCall calls an operation the SDK leaves out, with the SDK's base URL and credentials.
 func wfHTTPCall(t *testing.T, method, path string, query, headers [][2]any, body any) wfResponse {
 	t.Helper()
@@ -388,7 +399,7 @@ func wfHTTPCall(t *testing.T, method, path string, query, headers [][2]any, body
 {%- elif auth and auth.in == "header" %}
 	req.Header.Set({{ auth.name | tojson }}, {{ auth.prefix | tojson }}+apiKey)
 {%- endif %}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: wfHTTPTimeout()}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

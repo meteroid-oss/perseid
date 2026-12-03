@@ -95,7 +95,8 @@ than `inputs`, cookie parameters, non-JSON bodies, and operations the SDK leaves
   parameters, query and header parameters, the body decoded into its model.
 - A step of another source description is a plain HTTP call, to the same base URL, with the API
   key sent the way the scheme the spec requires first sends it (a bearer token without any). It is
-  meant for endpoints only test servers have: resetting state, advancing a clock.
+  meant for endpoints only test servers have: resetting state, advancing a clock. It waits up to
+  10 minutes, or `<ENV_PREFIX>_TEST_HTTP_TIMEOUT` seconds; SDK calls keep the client's timeout.
 - The response body a criterion or output reads is the model the SDK decoded, encoded again by
   the SDK's serializer. A field the model drops does not reach the test. A failed call answers
   with its error's status, body and headers.
@@ -103,13 +104,17 @@ than `inputs`, cookie parameters, non-JSON bodies, and operations the SDK leaves
 - A step failing its criteria is retried when `onFailure` says so, else the test fails with the
   step, the criterion and the response.
 
-## Where the tests are
+## Running them
 
-| Language | Test |
-|---|---|
-| Rust | `tests/arazzo_workflows.rs` |
-| TypeScript | `tests/api/workflows.arazzo.test.ts` |
-| Python | `tests/test_arazzo_workflows.py` |
-| Go | `arazzo_workflows_test.go`, `TestArazzo_<Id>` |
-| Java | `src/test/java/.../api/ArazzoWorkflowsTest.java` |
-| C# | `Acme.Tests/ArazzoWorkflowsTests.cs` |
+Workflows run one at a time, in an order that differs by language: Python sorts them by name,
+JUnit and xUnit follow no order, the others follow the files. A workflow must not depend on
+another having run, nor on its state. Each language's filter runs one:
+
+| Language | Test | One workflow |
+|---|---|---|
+| Rust | `tests/arazzo_workflows.rs` | `cargo test --test arazzo_workflows customer_lifecycle` |
+| TypeScript | `tests/api/workflows.arazzo.test.ts` | `npm test -- --test-name-pattern=customerLifecycle` |
+| Python | `tests/test_arazzo_workflows.py` | `python -m unittest discover -s tests -k customer_lifecycle` |
+| Go | `arazzo_workflows_test.go` | `go test -run TestArazzo_CustomerLifecycle` |
+| Java | `src/test/java/.../api/ArazzoWorkflowsTest.java` | `gradle test --tests '*ArazzoWorkflowsTest.customerLifecycle'` |
+| C# | `Acme.Tests/ArazzoWorkflowsTests.cs` | `dotnet test --filter 'FullyQualifiedName~ArazzoWorkflowsTests.CustomerLifecycle'` |

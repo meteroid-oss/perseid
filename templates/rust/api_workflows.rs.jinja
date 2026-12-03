@@ -241,16 +241,32 @@ async fn wf_http_call(method: &str, path: &str, query: &[(&str, Value)], headers
         .enable_http1()
         .wrap_connector(connector);
     let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector);
-    let response = client.request(request).await.unwrap();
-    let status = response.status().as_u16();
-    let headers = wf_headers(response.headers());
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let exchange = async {
+        let response = client.request(request).await.unwrap();
+        let status = response.status().as_u16();
+        let headers = wf_headers(response.headers());
+        (status, headers, response.into_body().collect().await.unwrap().to_bytes())
+    };
+    let (status, headers, bytes) = tokio::time::timeout(wf_http_timeout(), exchange)
+        .await
+        .unwrap_or_else(|_| panic!("{method} {path}: no response within {:?}", wf_http_timeout()));
     if bytes.is_empty() {
         return (status, Value::Null, headers);
     }
     let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
     (status, body, headers)
 }
+
+/// How long a call of another source description may take: `{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT`
+/// seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow.
+fn wf_http_timeout() -> Duration {
+    let seconds = std::env::var("{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT").ok().and_then(|s| s.parse().ok());
+    Duration::from_secs(seconds.unwrap_or(600))
+}
+
+/// Taken by each workflow: they run one at a time, as in the other languages, since they move
+/// shared server state.
+static WF_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Waits `after_ms` before attempt `attempt` of step `id`, or fails with `reason` after `limit` retries.
 async fn wf_retry(id: &str, reason: String, attempt: u64, after_ms: u64, limit: u64) {
@@ -275,6 +291,7 @@ async fn {{ w.id | to_snake_case | to_rust_ident }}() {
     let Some(client) = wf_client() else {
         return;
     };
+    let _serial = WF_SERIAL.lock().await;
     let mut ctx = Context::new();
 {%- for input in w.inputs %}
     ctx.insert({{ ("inputs." ~ input.name) | rust_str }}.into(), {% if input.unique %}wf_unique({{ input.name | rust_str }}).into(){% elif input.env %}wf_input("{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "true" if input.text else "false" }}){% else %}serde_json::from_str({{ text(input.value | tojson) }}).unwrap(){% endif %});

@@ -180,6 +180,14 @@ def _body_args(method: t.Callable[..., t.Any], args: list[t.Any], body: t.Any) -
     return args, fields
 
 
+def _http_timeout() -> float:
+    """How long a call of another source description may take: {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow."""
+    try:
+        return float(os.environ["{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT"])
+    except (KeyError, ValueError):
+        return 600.0
+
+
 def _http_call(
     method: str, path: str, query: list[tuple[str, t.Any]], headers: list[tuple[str, t.Any]], body: t.Any
 ) -> Response:
@@ -199,7 +207,7 @@ def _http_call(
         sent["content-type"] = "application/json"
         content = json.dumps(body).encode()
     url = (BASE_URL or "").rstrip("/") + path
-    response = httpx.request(method, url, params=params, headers=sent, content=content)
+    response = httpx.request(method, url, params=params, headers=sent, content=content, timeout=_http_timeout())
     try:
         return response.status_code, response.json() if response.content else None, dict(response.headers)
     except ValueError:

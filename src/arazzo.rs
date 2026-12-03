@@ -695,7 +695,7 @@ fn sdk_call(
         };
         json!({ "kind": kind, "schema": schema })
     } else if op["response_body_json_type"].is_object() {
-        json!({ "kind": "json" })
+        json!({ "kind": "json", "schemas": schema_refs(&op["response_body_json_type"]) })
     } else if op["response_is_binary"] == true || op["response_is_text"] == true {
         json!({ "kind": "opaque" })
     } else {
@@ -732,6 +732,21 @@ fn sdk_call(
     }))
 }
 
+/// The schemas the type `ty` names, through lists, maps, nullables and union variants.
+fn schema_refs(ty: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    match ty["id"].as_str().unwrap_or_default() {
+        "SchemaRef" => out.push(ty["name"].clone()),
+        "List" | "Set" | "Nullable" => out.extend(schema_refs(&ty["inner"])),
+        "Map" => out.extend(schema_refs(&ty["value_ty"])),
+        "Union" => {
+            (array(&ty["variants"]).iter()).for_each(|v| out.extend(schema_refs(&v["type"])))
+        }
+        _ => {}
+    }
+    out
+}
+
 /// Fails unless the JSON pointer `tokens` can point into a value of type `ty`, `at` being the
 /// pointer to it.
 fn walk(types: &Value, ty: &Value, tokens: &[String], at: &str) -> Result<(), String> {
@@ -761,6 +776,14 @@ fn walk(types: &Value, ty: &Value, tokens: &[String], at: &str) -> Result<(), St
                     match (field, &schema["additional_properties"]) {
                         (Some(field), _) => walk(types, &field["type"], rest, &next),
                         (None, extra) if extra.is_object() => walk(types, extra, rest, &next),
+                        // `allOf` bases are flattened fields: the property may be one of theirs.
+                        (None, _)
+                            if array(&schema["fields"]).iter().any(|f| {
+                                f["flatten"] == true && walk(types, &f["type"], tokens, at).is_ok()
+                            }) =>
+                        {
+                            Ok(())
+                        }
                         (None, _) => Err(format!("`{at}` ({name}) has no property `{token}`")),
                     }
                 }

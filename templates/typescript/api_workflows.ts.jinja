@@ -1,4 +1,5 @@
 {% import "docs.jinja" as docs -%}
+{% import "types/macros.ts.jinja" as m -%}
 {% set _ = set_summary_filename("workflows.arazzo.test.ts") -%}
 {#- A value of `kind` from the JSON value `v`. -#}
 {% macro typed(arg, v) -%}
@@ -13,17 +14,17 @@
 {%- endmacro -%}
 {% macro value(v) %}resolve({{ v | tojson }}, ctx){% endmacro -%}
 {#- The JSON of the decoded response `data` of `response`, encoded by the SDK. -#}
-{% macro encoded(response) -%}
+{% macro encoded(response, op) -%}
     {%- set codec = (response.schema | to_upper_camel_case) ~ "Serializer" if response.schema else "" -%}
     {%- if response.paginated %}{% set data = "data.body" %}{% else %}{% set data = "data" %}{% endif -%}
     {%- if response.kind == "model" %}{{ data }} === undefined || {{ data }} === null ? null : {{ codec }}.serialize({{ data }})
     {%- elif response.kind == "list" %}{{ data }}.map((item) => {{ codec }}.serialize(item))
-    {%- elif response.kind == "json" %}{{ data }}
+    {%- elif response.kind == "json" %}{{ m.to_json(data, op.response_body_json_type) }}
     {%- else %}undefined{% endif -%}
 {%- endmacro -%}
 {% set codecs = namespace(list=[]) -%}
 {% for w in workflows.workflows %}{% for s in w.steps if s.sdk %}
-{%- for schema in [s.sdk.response.schema, s.sdk.body.schema if s.sdk.body else none] if schema %}{% set codecs.list = codecs.list + [schema] %}{% endfor %}
+{%- for schema in [s.sdk.response.schema, s.sdk.body.schema if s.sdk.body else none] + (s.sdk.response.schemas or []) if schema %}{% set codecs.list = codecs.list + [schema] %}{% endfor %}
 {%- endfor %}{% endfor -%}
 // this file is @generated
 // The Arazzo workflows of perseid.toml, run against the server at {{ sdk.env_prefix }}_TEST_BASE_URL
@@ -32,6 +33,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { APIError, {{ sdk.client_name }}, parseJson, stringifyJson } from "../../src/index.js";
+import { isJsonObject } from "../../src/json.js";
+import { unionBestMatch, unionHas, unionTagged, unionTry } from "../../src/unions.js";
 {% for schema in codecs.list | unique | sort -%}
 import { {{ schema | to_upper_camel_case }}Serializer } from "../../src/models/{{ schema | to_lower_camel_case }}.js";
 {% endfor %}
@@ -39,6 +42,9 @@ const BASE_URL = process.env["{{ sdk.env_prefix }}_TEST_BASE_URL"];
 const API_KEY = process.env["{{ sdk.env_prefix }}_TEST_API_KEY"];
 const SKIP =
   BASE_URL && API_KEY ? false : "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows";
+
+// What encoding a union response may call.
+void [isJsonObject, unionBestMatch, unionHas, unionTagged, unionTry];
 
 type Json = unknown;
 /** The values expressions read: `inputs.<name>` and `steps.<id>.outputs.<name>`. */
@@ -198,6 +204,12 @@ export function headersOf(headers: Headers): Record<string, string> {
   return out;
 }
 
+/** How long a call of another source description may take: {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow. */
+export function httpTimeoutMs(): number {
+  const seconds = Number(process.env["{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT"]);
+  return Math.ceil((Number.isFinite(seconds) && seconds > 0 ? seconds : 600) * 1000);
+}
+
 /** A call of an operation the SDK leaves out, with the SDK's base URL and credentials. */
 export async function httpCall(
   method: string,
@@ -219,13 +231,22 @@ export async function httpCall(
 {%- elif auth %}
   sent.set({{ auth.name | tojson }}, `{{ auth.prefix }}${API_KEY}`);
 {%- endif %}
-  const init: RequestInit = { method, headers: sent };
+  const init: RequestInit = { method, headers: sent, signal: AbortSignal.timeout(httpTimeoutMs()) };
   if (body !== undefined) {
     sent.set("content-type", "application/json");
     init.body = stringifyJson(body);
   }
-  const response = await fetch(url, init);
-  const content = await response.text();
+  let response: globalThis.Response;
+  let content: string;
+  try {
+    response = await fetch(url, init);
+    content = await response.text();
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      assert.fail(`${method} ${path}: no response within ${httpTimeoutMs()} ms`);
+    }
+    throw error;
+  }
   let parsed: Json;
   try {
     parsed = content === "" ? undefined : parseJson(content);
@@ -294,7 +315,7 @@ test({{ w.id | tojson }}, { skip: SKIP }, async () => {
         sdkCall(async () => {
           const { data, response } = await {{ docs.resource(resource.path) }}.{{ docs.method(op) }}({{ args.list | join(", ") }}).withResponse();
 {%- if s.sdk.response.kind in ["model", "list", "json"] %}
-          return { status: response.status, body: parseJson(stringifyJson({{ encoded(s.sdk.response) }})), headers: headersOf(response.headers) };
+          return { status: response.status, body: parseJson(stringifyJson({{ encoded(s.sdk.response, op) }})), headers: headersOf(response.headers) };
 {%- else %}
           void data;
           return { status: response.status, body: undefined, headers: headersOf(response.headers) };

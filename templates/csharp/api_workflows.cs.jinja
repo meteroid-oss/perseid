@@ -264,6 +264,12 @@ public class ArazzoWorkflowsTests
         }
     }
 
+    /// <summary>How long a call of another source description may take: {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow.</summary>
+    private static TimeSpan HttpTimeout() =>
+        double.TryParse(Environment.GetEnvironmentVariable("{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT"), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds)
+            : TimeSpan.FromMinutes(10);
+
     /// <summary>A call of an operation the SDK leaves out, with the SDK's base URL and credentials.</summary>
     private static async Task<Result> HttpCall(string method, string path, List<(string, JsonNode?)> query, List<(string, JsonNode?)> headers, JsonNode? body)
     {
@@ -287,7 +293,7 @@ public class ArazzoWorkflowsTests
         {
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         }
-        using var http = new HttpClient();
+        using var http = new HttpClient { Timeout = HttpTimeout() };
         using var response = await http.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         var received = HeadersOf(response.Headers, response.Content.Headers);
