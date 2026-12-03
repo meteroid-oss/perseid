@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.0](https://github.com/meteroid-oss/perseid/compare/v0.14.3...v0.15.0) (2026-12-03)
+
+
+### Features
+
+* **workflows:** Arazzo workflows as tests of every SDK, against a live server ([#130](https://github.com/meteroid-oss/perseid/issues/130)) ([b3781c0](https://github.com/meteroid-oss/perseid/commit/b3781c0cefa3d4e9fbe3c4e301c3214036c19a61))
+
+
+### Miscellaneous Chores
+
+* release 0.15.0 ([fe72a03](https://github.com/meteroid-oss/perseid/commit/fe72a0352ba33b857048914ef24f555c3836632d))
+
 ## [0.14.3](https://github.com/meteroid-oss/perseid/compare/v0.14.2...v0.14.3) (2026-12-02)
 
 
