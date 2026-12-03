@@ -148,7 +148,7 @@ export function failure(response: Response, criteria: Json): string | undefined 
       clauses.every((clause) => {
         const found =
           clause["subject"] === "status" ? status
-          : clause["subject"] === "header" ? headers[clause["name"] as string]
+          : clause["subject"] === "header" ? (headers[clause["name"] as string] ?? null)
           : plain(pointer(body, clause["pointer"] as string));
         const expected = plain(clause["value"]);
         const [n, e] = [number(found), number(expected)];

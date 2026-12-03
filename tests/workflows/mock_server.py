@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
             if "currency" in query:
                 found = [c for c in found if c["currency"] == query["currency"][0]]
             limit = int(query.get("limit", ["100"])[0])
-            return self.reply(200, {"data": found[:limit]})
+            return self.reply(200, {"data": found[:limit], "has_more": len(found) > limit})
         match = re.fullmatch(r"/customers/([^/]+)", path)
         if match and method in ("GET", "DELETE"):
             customer = CUSTOMERS.get(match[1])

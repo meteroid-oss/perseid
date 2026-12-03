@@ -934,28 +934,58 @@ fn criterion(criterion: &Value, scope: &Scope, at: &At) -> Result<Value> {
         "{at}: success criterion `{condition}` is of type {}, workflows read `simple` ones",
         criterion["type"]
     );
-    let mut any = Vec::new();
-    for group in split_outside_quotes(condition, "||") {
-        let clauses = split_outside_quotes(group, "&&")
-            .into_iter()
-            .map(|clause| self::clause(clause.trim(), condition, scope, at))
-            .collect::<Result<Vec<_>>>()?;
-        any.push(clauses);
-    }
+    let groups = disjunction(condition).with_context(|| {
+        format!("{at}: success criterion `{condition}` has unbalanced parentheses")
+    })?;
+    let any = (groups.into_iter())
+        .map(|clauses| {
+            (clauses.into_iter())
+                .map(|clause| self::clause(clause, condition, scope, at))
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(json!({ "text": condition, "any": any }))
 }
 
-/// `text` split at each `separator` outside quotes.
-fn split_outside_quotes<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
+/// The clauses of `condition` as alternatives of clauses that must all hold, parentheses
+/// expanded: `(a || b) && c` is `[[a, c], [b, c]]`. `None` when parentheses are unbalanced.
+fn disjunction(condition: &str) -> Option<Vec<Vec<&str>>> {
+    let mut groups = Vec::new();
+    for part in split_outside_quotes(condition, "||")? {
+        let mut product = vec![vec![]];
+        for factor in split_outside_quotes(part, "&&")? {
+            let factor = factor.trim();
+            let inner = factor.strip_prefix('(').and_then(|f| f.strip_suffix(')'));
+            let alternatives = match inner {
+                // Not `(a) == (b)`, whose ends are no pair.
+                Some(inner) if split_outside_quotes(inner, "||").is_some() => disjunction(inner)?,
+                _ => vec![vec![factor]],
+            };
+            product = (product.iter())
+                .flat_map(|clauses| {
+                    (alternatives.iter()).map(move |more| [clauses.clone(), more.clone()].concat())
+                })
+                .collect();
+        }
+        groups.extend(product);
+    }
+    Some(groups)
+}
+
+/// `text` split at each `separator` outside quotes and parentheses, `None` when its parentheses
+/// are unbalanced.
+fn split_outside_quotes<'a>(text: &'a str, separator: &str) -> Option<Vec<&'a str>> {
     let mut parts = Vec::new();
-    let (mut quote, mut start, mut i) = (None, 0, 0);
+    let (mut quote, mut depth, mut start, mut i) = (None, 0usize, 0, 0);
     while i < text.len() {
         let c = text[i..].chars().next().unwrap();
         match quote {
             Some(q) if c == q => quote = None,
             Some(_) => {}
             None if c == '"' || c == '\'' => quote = Some(c),
-            None if text[i..].starts_with(separator) => {
+            None if c == '(' => depth += 1,
+            None if c == ')' => depth = depth.checked_sub(1)?,
+            None if depth == 0 && text[i..].starts_with(separator) => {
                 parts.push(&text[start..i]);
                 start = i + separator.len();
                 i = start;
@@ -966,7 +996,7 @@ fn split_outside_quotes<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
         i += c.len_utf8();
     }
     parts.push(&text[start..]);
-    parts
+    (depth == 0).then_some(parts)
 }
 
 fn clause(clause: &str, condition: &str, scope: &Scope, at: &At) -> Result<Value> {

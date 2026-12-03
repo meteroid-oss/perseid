@@ -213,7 +213,7 @@ public class ArazzoWorkflowsTests
     /// Calls the method <paramref name="name"/> of <paramref name="target"/> with <paramref name="args"/>, then
     /// its options set from <paramref name="options"/> when it takes some.
     /// </summary>
-    private static async Task<Result> SdkCall(object target, string name, List<JsonNode?> args, Dictionary<string, JsonNode?> options, bool page)
+    private static async Task<Result> SdkCall(object target, string name, List<JsonNode?> args, Dictionary<string, JsonNode?> options)
     {
         var method = target.GetType().GetMethod(name) ?? throw new InvalidOperationException($"no method {name}");
         var parameters = method.GetParameters();
@@ -246,10 +246,6 @@ public class ArazzoWorkflowsTests
             await task;
             var response = (ApiResponse)task.GetType().GetProperty("Result")!.GetValue(task)!;
             var data = response.GetType().GetProperty("Value")?.GetValue(response);
-            if (page && data is not null)
-            {
-                data = data.GetType().GetProperty("Body")!.GetValue(data);
-            }
             var body = data is null ? null : JsonSerializer.SerializeToNode(data, data.GetType(), Json);
             return new Result((int)response.StatusCode, body, HeadersOf(response.Headers, response.ContentHeaders));
         }
@@ -356,8 +352,7 @@ public class ArazzoWorkflowsTests
             client{% for a in resource.path %}.{{ a | to_upper_camel_case }}{% endfor %}.WithRawResponse,
             {{ docs.method(op) | tojson }},
             new List<JsonNode?> { {{- args.list | join(", ") -}} },
-            new Dictionary<string, JsonNode?> { {{- options.list | join(", ") -}} },
-            {{ "true" if s.sdk.response.paginated else "false" }}),
+            new Dictionary<string, JsonNode?> { {{- options.list | join(", ") -}} }),
 {%- else %}
         result = await Step({{ s.id | tojson }}, () => HttpCall(
             {{ s.http.method | tojson }},

@@ -38,8 +38,9 @@ components:
         created_at: { type: string, format: date-time }
     CustomerList:
       type: object
-      required: [data]
+      required: [data, has_more]
       properties:
+        has_more: { type: boolean }
         data:
           type: array
           items: { $ref: "#/components/schemas/Customer" }
@@ -91,6 +92,7 @@ paths:
         - { name: alias, in: query, schema: { type: string } }
         - { name: currency, in: query, schema: { $ref: "#/components/schemas/Currency" } }
         - { name: limit, in: query, schema: { type: integer } }
+        - { name: starting_after, in: query, schema: { type: string } }
       responses:
         "200":
           description: OK

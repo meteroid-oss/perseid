@@ -309,7 +309,7 @@ async fn {{ w.id | to_snake_case | to_rust_ident }}() {
 {%- endif %}
 {%- set call = docs.resource(resource.path) ~ "." ~ docs.method(op) ~ "(" ~ (args.list | join(", ")) ~ ")" %}
 {%- if s.sdk.response.paginated %}
-            let result = {{ call }}.await.map(|page| (200, HeaderMap::new(), Some(page.into_inner())));
+            let result = {{ call }}.with_response().await.map(|r| { let (status, headers, page) = r.into_parts(); (status.as_u16(), headers, Some(page.into_inner())) });
 {%- elif s.sdk.response.kind in ["model", "list", "json"] %}
             let result = {{ call }}.with_response().await.map(|r| { let (status, headers, data) = r.into_parts(); (status.as_u16(), headers, Some(data)) });
 {%- else %}

@@ -65,6 +65,7 @@ workflows:
         successCriteria:
           - condition: $response.body#/data/0/name == 'Ada Lovelace'
           - condition: $response.body#/data/length == 1
+          - condition: ($response.body#/has_more == false || $response.body#/data/length > 1) && $response.header.Request-Id != null
           - condition: $response.body#/data/0/id == $steps.create.outputs.id
         outputs:
           found: $response.body#/data/0/id

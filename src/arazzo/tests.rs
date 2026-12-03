@@ -132,7 +132,7 @@ fn the_fixture_compiles() {
     );
     assert_eq!(
         find["response"],
-        json!({ "kind": "model", "schema": "CustomerList", "paginated": false })
+        json!({ "kind": "model", "schema": "CustomerList", "paginated": true })
     );
     assert_eq!(lifecycle["steps"][3]["sdk"]["response"]["kind"], "none");
     assert_eq!(
@@ -226,8 +226,26 @@ fn criteria_combine_clauses_compare_expressions_and_read_headers() {
         json!({ "name": "request", "subject": "header", "header": "request-id" })
     );
     assert_eq!(
-        split_outside_quotes("$response.body#/a == '||' || $statusCode == 1", "||"),
+        split_outside_quotes("$response.body#/a == '||' || $statusCode == 1", "||").unwrap(),
         ["$response.body#/a == '||' ", " $statusCode == 1"]
+    );
+}
+
+#[test]
+fn parentheses_group_clauses() {
+    let groups =
+        |c: &str| disjunction(c).map(|g| g.iter().map(|a| a.join(" & ")).collect::<Vec<_>>());
+    assert_eq!(groups("(a || b) && c").unwrap(), ["a & c", "b & c"]);
+    assert_eq!(
+        groups("a || (b && (c || d))").unwrap(),
+        ["a", "b & c", "b & d"]
+    );
+    assert_eq!(groups("x == ')' && (y)").unwrap(), ["x == ')' & y"]);
+    assert_eq!(groups("(a || b"), None);
+    let steps = "      - stepId: s\n        operationId: listCustomers\n        successCriteria: [{ condition: \"($statusCode == 200 || $statusCode == 204\" }]";
+    assert_eq!(
+        error(steps),
+        "t.arazzo.yaml: workflow `flow`, step `s`: success criterion `($statusCode == 200 || $statusCode == 204` has unbalanced parentheses"
     );
 }
 

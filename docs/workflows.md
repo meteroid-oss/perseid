@@ -79,14 +79,13 @@ workflows:
 | Values | Literal JSON. `$inputs.<name>` and `$steps.<id>.outputs.<name>` replace any scalar, whole or inside text: `"ref-{$inputs.alias}"` |
 | `inputs` | A schema of `properties`, inline or a `$ref` to `#/components/inputs/<name>`. Each takes its `default` or first example. Without one, a plain string (no `format` nor `enum`) is made unique on each run, and any other is read from the environment |
 | `outputs` | `$statusCode`, `$response.body`, `$response.body#/<json-pointer>`, `$response.header.<name>` |
-| `successCriteria` | `simple` conditions: `<subject> <op> <value>`, joined by `&&`, then `\|\|` (no parentheses). The subject is `$statusCode`, `$response.body#/<json-pointer>` or `$response.header.<name>`; the operator `==`, `!=`, or `<`, `<=`, `>`, `>=` for numbers; the value a literal (JSON, or text in single quotes) or an expression. A header equals the scalar it spells: `$response.header.Idempotent-Replayed == true` |
+| `successCriteria` | `simple` conditions: `<subject> <op> <value>`, joined by `&&` and `\|\|`, `&&` first unless parentheses group them. The subject is `$statusCode`, `$response.body#/<json-pointer>` or `$response.header.<name>`; the operator `==`, `!=`, or `<`, `<=`, `>`, `>=` for numbers; the value a literal (JSON, or text in single quotes) or an expression. A header equals the scalar it spells: `$response.header.Idempotent-Replayed == true` |
 | JSON pointers | RFC 6901, and `/length` after a list, its number of items, as Redocly Respect reads it. A pointer must fit the schema of a response the operation declares, success or error |
 | `onFailure` | One `retry` action: `retryAfter` seconds (0 by default), `retryLimit` retries (1 by default) |
 | Workflow `outputs` | Checked, not used by the tests |
 
 Anything else fails generation: `operationPath`, `workflowId` and `dependsOn`, `onSuccess`, `goto`
-and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criteria, parentheses in
-conditions, `$request.*`, `$url` and other expressions, workflow `parameters`, `components` other
+and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criteria, `$request.*`, `$url` and other expressions, workflow `parameters`, `components` other
 than `inputs`, cookie parameters, non-JSON bodies, and operations the SDK leaves out with
 `exclude`, `only` or `x-internal`.
 
@@ -100,7 +99,6 @@ than `inputs`, cookie parameters, non-JSON bodies, and operations the SDK leaves
 - The response body a criterion or output reads is the model the SDK decoded, encoded again by
   the SDK's serializer. A field the model drops does not reach the test. A failed call answers
   with its error's status, body and headers.
-- Rust's paginated calls do not expose their response: their status reads 200, without headers.
 - Without `successCriteria`, a step needs a 2xx status.
 - A step failing its criteria is retried when `onFailure` says so, else the test fails with the
   step, the criterion and the response.
