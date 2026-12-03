@@ -1,0 +1,300 @@
+{% import "docs.jinja" as docs -%}
+{% set _ = set_summary_filename("test_arazzo_workflows.py") -%}
+{#- A value of `kind` from the JSON value `v`. -#}
+{% macro typed(arg, v) -%}
+    {%- if arg.kind == "list" %}[{{ typed(arg.item, "item") }} for item in _list({{ v }})]
+    {%- elif arg.kind == "integer" %}int(_num({{ v }}))
+    {%- elif arg.kind == "number" %}float(_num({{ v }}))
+    {%- elif arg.kind == "boolean" %}_bool({{ v }})
+    {%- elif arg.kind == "uuid" %}UUID(_str({{ v }}))
+    {%- elif arg.kind == "date" %}date.fromisoformat(_str({{ v }}))
+    {%- elif arg.kind == "datetime" %}parse_datetime(_str({{ v }}))
+    {%- elif arg.kind == "enum" %}models.{{ arg.schema | to_upper_camel_case }}(_str({{ v }}))
+    {%- else %}_str({{ v }}){% endif -%}
+{%- endmacro -%}
+{% macro value(v) %}_resolve(json.loads({{ v | tojson | tojson }}), ctx){% endmacro -%}
+# this file is @generated
+# ruff: noqa: I001, E501
+"""The Arazzo workflows of perseid.toml, run against the server at {{ sdk.env_prefix }}_TEST_BASE_URL
+with the API key {{ sdk.env_prefix }}_TEST_API_KEY. Skipped unless both are set."""
+
+from __future__ import annotations
+
+import dataclasses
+import inspect
+import json
+import os
+import time
+import typing as t
+import unittest
+import uuid
+from datetime import date
+from urllib.parse import quote
+from uuid import UUID
+
+import httpx
+
+from {{ docs.package() }} import APIStatusError, {{ sdk.client_name }}, models
+from {{ docs.package() }}.serialization import from_json_value, parse_datetime, to_json_value
+
+BASE_URL = os.environ.get("{{ sdk.env_prefix }}_TEST_BASE_URL")
+API_KEY = os.environ.get("{{ sdk.env_prefix }}_TEST_API_KEY")
+
+Context = dict[str, t.Any]
+"""The values expressions read: `inputs.<name>` and `steps.<id>.outputs.<name>`."""
+Response = tuple[int, t.Any, dict[str, str]]
+"""The status, JSON body and headers, by lowercase name, of a response."""
+
+_ = (date, UUID, parse_datetime, models)
+
+
+def _resolve(template: t.Any, ctx: Context) -> t.Any:
+    """A template of the workflow with the values of its expressions."""
+    if isinstance(template, list):
+        return [_resolve(item, ctx) for item in template]
+    if not isinstance(template, dict):
+        return template
+    if isinstance(template.get("$expr"), str):
+        assert template["$expr"] in ctx, f"`{template['$expr']}` has no value"
+        return ctx[template["$expr"]]
+    if isinstance(template.get("$concat"), list):
+        return "".join(_text(_resolve(part, ctx)) for part in template["$concat"])
+    return {k: _resolve(v, ctx) for k, v in template.items()}
+
+
+def _text(value: t.Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _str(value: t.Any) -> str:
+    assert isinstance(value, (str, int, float, bool)), f"{_text(value)} is not text"
+    return _text(value) if isinstance(value, bool) else str(value)
+
+
+def _num(value: t.Any) -> float | int:
+    if isinstance(value, str):
+        value = float(value) if any(c in value for c in ".eE") else int(value)
+    assert isinstance(value, (int, float)) and not isinstance(value, bool), f"{_text(value)} is not a number"
+    return value
+
+
+def _bool(value: t.Any) -> bool:
+    assert isinstance(value, bool), f"{_text(value)} is not a boolean"
+    return value
+
+
+def _list(value: t.Any) -> list[t.Any]:
+    assert isinstance(value, list), f"{_text(value)} is not a list"
+    return value
+
+
+def _pointer(json_value: t.Any, pointer: str) -> t.Any:
+    """The value at the JSON pointer `pointer` of `json_value`, `None` when there is none."""
+    value = json_value
+    for token in pointer.split("/")[1:]:
+        key = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, list) and key.isdigit():
+            value = value[int(key)] if int(key) < len(value) else None
+        elif isinstance(value, list) and key == "length":
+            value = len(value)
+        elif isinstance(value, dict):
+            value = value.get(key)
+        else:
+            return None
+    return value
+
+
+def _number(value: t.Any) -> float | None:
+    """A number, from a number or numeric text."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    try:
+        return float(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _same(a: t.Any, b: t.Any) -> bool:
+    """Whether JSON `a` equals `b`, text equalling the scalar it spells, as headers do."""
+    if isinstance(a, str) and isinstance(b, (int, float, bool)) or isinstance(b, str) and isinstance(a, (int, float, bool)):
+        return _text(a) == _text(b)
+    return bool(a == b and isinstance(a, bool) == isinstance(b, bool))
+
+
+def _holds(clause: dict[str, t.Any], response: Response, reasons: list[str]) -> bool:
+    """Whether `response` meets `clause`, the reason it does not added to `reasons`."""
+    status, body, headers = response
+    subject, op, expected = clause["subject"], clause["op"], clause["value"]
+    found = status if subject == "status" else headers.get(clause["name"]) if subject == "header" else _pointer(body, clause["pointer"])
+    n, e = _number(found), _number(expected)
+    ok: bool
+    if op in ("==", "!="):
+        ok = _same(found, expected) == (op == "==")
+    else:
+        ok = n is not None and e is not None and bool({"<": n < e, "<=": n <= e, ">": n > e, ">=": n >= e}[op])
+    if not ok:
+        reasons.append(f"found {_text(found)}")
+    return ok
+
+
+def _failure(response: Response, criteria: t.Any) -> str | None:
+    """Why `response` fails `criteria`, or `None`. Without criteria, it needs a 2xx status."""
+    status, body, _ = response
+    if not criteria:
+        return None if 200 <= status < 300 else f"status {status}: {_text(body)}"
+    for criterion in criteria:
+        reasons: list[str] = []
+        if not any(all(_holds(clause, response, reasons) for clause in group) for group in criterion["any"]):
+            return f"`{criterion['text']}` is false: {reasons[0]} (status {status}, body {_text(body)})"
+    return None
+
+
+def _sdk_call(call: t.Callable[[], Response]) -> Response:
+    """The status, JSON body and headers of an SDK call, also when it fails with an API error."""
+    try:
+        return call()
+    except APIStatusError as error:
+        headers = dict(error.response.headers)
+        try:
+            return error.status_code, json.loads(error.response.text), headers
+        except ValueError:
+            return error.status_code, error.response.text, headers
+
+
+def _input(name: str, text: bool) -> t.Any:
+    """The input of the environment variable `name`: its text, or the JSON it holds."""
+    value = os.environ.get(name)
+    assert value is not None, f"set {name}: the workflow reads it, and it has no default"
+    return value if text else json.loads(value)
+
+
+def _body_args(method: t.Callable[..., t.Any], args: list[t.Any], body: t.Any) -> tuple[list[t.Any], dict[str, t.Any]]:
+    """The arguments passing `body` to `method`: as its argument or as keyword arguments of its fields."""
+    params = inspect.signature(method).parameters
+    positional = [p for p in params.values() if p.kind is p.POSITIONAL_OR_KEYWORD]
+    if len(positional) > len(args):
+        return [*args, body], {}
+    fields = {f.name: getattr(body, f.name) for f in dataclasses.fields(body) if f.name in params}
+    return args, fields
+
+
+def _http_timeout() -> float:
+    """How long a call of another source description may take: {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow."""
+    try:
+        return float(os.environ["{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT"])
+    except (KeyError, ValueError):
+        return 600.0
+
+
+def _http_call(
+    method: str, path: str, query: list[tuple[str, t.Any]], headers: list[tuple[str, t.Any]], body: t.Any
+) -> Response:
+    """A call of an operation the SDK leaves out, with the SDK's base URL and credentials."""
+    params: list[tuple[str, str | int | float | bool | None]] = [(name, _text(value)) for name, value in query]
+    sent = {name: _text(value) for name, value in headers}
+{%- set auth = workflows.http_auth %}
+{%- if auth and auth.in == "query" %}
+    params.append(({{ auth.name | tojson }}, API_KEY or ""))
+{%- elif auth and auth.in == "cookie" %}
+    sent["cookie"] = f"{{ auth.name }}={quote(API_KEY or '')}"
+{%- elif auth %}
+    sent[{{ auth.name | tojson }}] = f"{{ auth.prefix }}{API_KEY}"
+{%- endif %}
+    content = None
+    if body is not None:
+        sent["content-type"] = "application/json"
+        content = json.dumps(body).encode()
+    url = (BASE_URL or "").rstrip("/") + path
+    response = httpx.request(method, url, params=params, headers=sent, content=content, timeout=_http_timeout())
+    try:
+        return response.status_code, response.json() if response.content else None, dict(response.headers)
+    except ValueError:
+        return response.status_code, response.text, dict(response.headers)
+
+
+def _step(
+    step_id: str, call: t.Callable[[], Response], criteria: t.Any, after_ms: int, limit: int
+) -> Response:
+    """Runs `call` until its response meets `criteria`, `limit` more times at most."""
+    attempt = 0
+    while True:
+        response = call()
+        reason = _failure(response, criteria)
+        if reason is None:
+            return response
+        if attempt >= limit:
+            raise AssertionError(f"step {step_id}: {reason}")
+        attempt += 1
+        time.sleep(after_ms / 1000)
+
+
+def _unique(name: str) -> str:
+    return f"{name}-{uuid.uuid4().hex[:12]}"
+
+
+@unittest.skipUnless(
+    BASE_URL and API_KEY,
+    "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows",
+)
+class ArazzoWorkflowsTest(unittest.TestCase):
+{%- for w in workflows.workflows %}
+
+    def test_{{ w.id | ident("snake", "python") }}(self) -> None:
+        {%- if w.summary %}
+        """{{ w.summary | replace('"""', "'''") }}"""
+        {%- endif %}
+        client = {{ sdk.client_name }}(api_key=API_KEY, base_url=BASE_URL)
+        ctx: Context = {}
+{%- for input in w.inputs %}
+        ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}_unique({{ input.name | tojson }}){% elif input.env %}_input("{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "True" if input.text else "False" }}){% else %}json.loads({{ input.value | tojson | tojson }}){% endif %}
+{%- endfor %}
+{%- for s in w.steps %}
+
+{%- if s.sdk %}
+{%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
+{%- set op = resource.operations[s.sdk.index] %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in s.sdk.path_args %}
+{%- if op.path_styles[arg.name] is defined and op.path_styles[arg.name].type is defined %}{% set args.list = args.list + [typed(arg, value(arg.value))] %}
+{%- else %}{% set args.list = args.list + ["_str(" ~ value(arg.value) ~ ")"] %}{% endif %}
+{%- endfor %}
+{%- set kwargs = namespace(list=[]) %}
+{%- for arg in s.sdk.query_args + s.sdk.header_args %}{% set kwargs.list = kwargs.list + [(arg.ident | ident("snake", "python")) ~ "=" ~ typed(arg, value(arg.value))] %}{% endfor %}
+{%- set method = docs.resource(resource.path) ~ "." ~ docs.method(op) %}
+{%- set raw = docs.resource(resource.path) ~ ".with_raw_response." ~ docs.method(op) %}
+
+        def call_{{ loop.index }}() -> Response:
+{%- if s.sdk.body %}
+            body = from_json_value(models.{{ s.sdk.body.schema | to_upper_camel_case }}, {{ value(s.sdk.body.value) }})
+            args, kwargs = _body_args({{ method }}, [{{ args.list | join(", ") }}], body)
+            raw = {{ raw }}(*args, **kwargs{% if kwargs.list %}, {{ kwargs.list | join(", ") }}{% endif %})
+{%- else %}
+            raw = {{ raw }}({{ (args.list + kwargs.list) | join(", ") }})
+{%- endif %}
+{%- if s.sdk.response.kind in ["model", "list", "json"] %}
+            data = raw.parse(){% if s.sdk.response.paginated %}.body{% endif %}
+            return raw.status_code, json.loads(json.dumps(to_json_value(data))), dict(raw.headers)
+{%- else %}
+            return raw.status_code, None, dict(raw.headers)
+{%- endif %}
+
+        status, body, headers = _step({{ s.id | tojson }}, lambda: _sdk_call(call_{{ loop.index }}),
+{%- else %}
+        status, body, headers = _step({{ s.id | tojson }}, lambda: _http_call(
+            {{ s.http.method | tojson }},
+            {{ s.http.path | tojson }}{% for arg in s.http.path_args %}.replace({{ ("{" ~ arg.name ~ "}") | tojson }}, quote(_str({{ value(arg.value) }}), safe="")){% endfor %},
+            [{% for arg in s.http.query %}({{ arg.name | tojson }}, {{ value(arg.value) }}){% if not loop.last %}, {% endif %}{% endfor %}],
+            [{% for arg in s.http.headers %}({{ arg.name | tojson }}, {{ value(arg.value) }}){% if not loop.last %}, {% endif %}{% endfor %}],
+            {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}None{% endif %},
+        ),
+{%- endif %}
+            {{ value(s.success) }},
+            {{ s.retry.after_ms if s.retry else 0 }}, {{ s.retry.limit if s.retry else 0 }})
+{%- for o in s.outputs %}
+        ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}status{% elif o.subject == "header" %}headers.get({{ o.header | tojson }}){% else %}_pointer(body, {{ o.pointer | tojson }}){% endif %}
+{%- endfor %}
+{%- endfor %}
+        _ = ctx
+{%- endfor %}

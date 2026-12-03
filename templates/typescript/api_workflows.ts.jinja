@@ -1,0 +1,346 @@
+{% import "docs.jinja" as docs -%}
+{% import "types/macros.ts.jinja" as m -%}
+{% set _ = set_summary_filename("workflows.arazzo.test.ts") -%}
+{#- A value of `kind` from the JSON value `v`. -#}
+{% macro typed(arg, v) -%}
+    {%- if arg.kind == "list" %}list({{ v }}).map((item) => {{ typed(arg.item, "item") }})
+    {%- elif arg.kind == "integer" and arg.int64 and sdk.int64 == "bigint" %}BigInt(num({{ v }}))
+    {%- elif arg.kind == "integer" and arg.int64 and sdk.int64 == "string" %}String(num({{ v }}))
+    {%- elif arg.kind in ["integer", "number"] %}num({{ v }})
+    {%- elif arg.kind == "boolean" %}bool({{ v }})
+    {%- elif arg.kind == "datetime" %}new Date(str({{ v }}))
+    {%- elif arg.kind == "enum" %}str({{ v }}) as never
+    {%- else %}str({{ v }}){% endif -%}
+{%- endmacro -%}
+{% macro value(v) %}resolve({{ v | tojson }}, ctx){% endmacro -%}
+{#- The JSON of the decoded response `data` of `response`, encoded by the SDK. -#}
+{% macro encoded(response, op) -%}
+    {%- set codec = (response.schema | to_upper_camel_case) ~ "Serializer" if response.schema else "" -%}
+    {%- if response.paginated %}{% set data = "data.body" %}{% else %}{% set data = "data" %}{% endif -%}
+    {%- if response.kind == "model" %}{{ data }} === undefined || {{ data }} === null ? null : {{ codec }}.serialize({{ data }})
+    {%- elif response.kind == "list" %}{{ data }}.map((item) => {{ codec }}.serialize(item))
+    {%- elif response.kind == "json" %}{{ m.to_json(data, op.response_body_json_type) }}
+    {%- else %}undefined{% endif -%}
+{%- endmacro -%}
+{% set codecs = namespace(list=[]) -%}
+{% for w in workflows.workflows %}{% for s in w.steps if s.sdk %}
+{%- for schema in [s.sdk.response.schema, s.sdk.body.schema if s.sdk.body else none] + (s.sdk.response.schemas or []) if schema %}{% set codecs.list = codecs.list + [schema] %}{% endfor %}
+{%- endfor %}{% endfor -%}
+// this file is @generated
+// The Arazzo workflows of perseid.toml, run against the server at {{ sdk.env_prefix }}_TEST_BASE_URL
+// with the API key {{ sdk.env_prefix }}_TEST_API_KEY. Skipped unless both are set.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
+import { APIError, {{ sdk.client_name }}, parseJson, stringifyJson } from "../../src/index.js";
+import { isJsonObject } from "../../src/json.js";
+import { unionBestMatch, unionHas, unionTagged, unionTry } from "../../src/unions.js";
+{% for schema in codecs.list | unique | sort -%}
+import { {{ schema | to_upper_camel_case }}Serializer } from "../../src/models/{{ schema | to_lower_camel_case }}.js";
+{% endfor %}
+const BASE_URL = process.env["{{ sdk.env_prefix }}_TEST_BASE_URL"];
+const API_KEY = process.env["{{ sdk.env_prefix }}_TEST_API_KEY"];
+const SKIP =
+  BASE_URL && API_KEY ? false : "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows";
+
+// What encoding a union response may call.
+void [isJsonObject, unionBestMatch, unionHas, unionTagged, unionTry];
+
+type Json = unknown;
+/** The values expressions read: `inputs.<name>` and `steps.<id>.outputs.<name>`. */
+type Context = Record<string, Json>;
+/** A response: its status, JSON body and headers, by lowercase name. */
+interface Response {
+  status: number;
+  body: Json;
+  headers: Record<string, string>;
+}
+
+/** A template of the workflow with the values of its expressions. */
+export function resolve(template: Json, ctx: Context): Json {
+  if (Array.isArray(template)) {
+    return template.map((item) => resolve(item, ctx));
+  }
+  if (typeof template !== "object" || template === null) {
+    return template;
+  }
+  const object = template as Record<string, Json>;
+  if (typeof object["$expr"] === "string") {
+    assert.ok(object["$expr"] in ctx, `\`${object["$expr"]}\` has no value`);
+    return ctx[object["$expr"]];
+  }
+  if (Array.isArray(object["$concat"])) {
+    return object["$concat"].map((part) => text(resolve(part, ctx))).join("");
+  }
+  return Object.fromEntries(Object.entries(object).map(([k, v]) => [k, resolve(v, ctx)]));
+}
+
+export function text(value: Json): string {
+  return typeof value === "string" ? value : stringifyJson(value);
+}
+
+export function str(value: Json): string {
+  assert.ok(["string", "number", "bigint", "boolean"].includes(typeof value), `${text(value)} is not text`);
+  return String(value);
+}
+
+export function num(value: Json): number {
+  const n = typeof value === "string" ? Number(value) : value;
+  assert.ok(typeof n === "number" || typeof n === "bigint", `${text(value)} is not a number`);
+  return Number(n);
+}
+
+export function bool(value: Json): boolean {
+  assert.ok(typeof value === "boolean", `${text(value)} is not a boolean`);
+  return value;
+}
+
+export function list(value: Json): Json[] {
+  assert.ok(Array.isArray(value), `${text(value)} is not a list`);
+  return value;
+}
+
+/** The value at the JSON pointer `pointer` of `json`, `undefined` when there is none. */
+export function pointer(json: Json, pointer: string): Json {
+  let value = json;
+  for (const token of pointer.split("/").slice(1)) {
+    const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (Array.isArray(value) && /^\d+$/.test(key)) {
+      value = value[Number(key)];
+    } else if (Array.isArray(value) && key === "length") {
+      value = value.length;
+    } else if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      value = (value as Record<string, Json>)[key];
+    } else {
+      return undefined;
+    }
+  }
+  return value;
+}
+
+/** JSON with every number a `number`, as JSON compares them. */
+export function plain(value: Json): Json {
+  return typeof value === "bigint" ? Number(value) : parseJson(stringifyJson(value ?? null));
+}
+
+/** A number, from a number or numeric text. */
+function number(value: Json): number | undefined {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && !Number.isNaN(n) ? n : undefined;
+}
+
+/** Whether JSON `a` equals `b`, text equalling the scalar it spells, as headers do. */
+function same(a: Json, b: Json): boolean {
+  if (typeof a === "string" && b !== null && typeof b !== "string" && typeof b !== "object") {
+    return a === String(b);
+  }
+  if (typeof b === "string" && a !== null && typeof a !== "string" && typeof a !== "object") {
+    return b === String(a);
+  }
+  return isDeepStrictEqual(a, b);
+}
+
+/** Why `response` fails `criteria`, or `undefined`. Without criteria, it needs a 2xx status. */
+export function failure(response: Response, criteria: Json): string | undefined {
+  const { status, body, headers } = response;
+  const where = `(status ${status}, body ${text(body)})`;
+  const list = criteria as { text: string; any: Record<string, Json>[][] }[];
+  if (list.length === 0) {
+    return status >= 200 && status < 300 ? undefined : `status ${status}: ${text(body)}`;
+  }
+  for (const criterion of list) {
+    let reason: string | undefined;
+    const holds = criterion.any.some((clauses) =>
+      clauses.every((clause) => {
+        const found =
+          clause["subject"] === "status" ? status
+          : clause["subject"] === "header" ? (headers[clause["name"] as string] ?? null)
+          : plain(pointer(body, clause["pointer"] as string));
+        const expected = plain(clause["value"]);
+        const [n, e] = [number(found), number(expected)];
+        const op = clause["op"];
+        const ok =
+          op === "==" ? same(found, expected)
+          : op === "!=" ? !same(found, expected)
+          : n === undefined || e === undefined ? false
+          : op === "<" ? n < e
+          : op === "<=" ? n <= e
+          : op === ">" ? n > e
+          : n >= e;
+        reason ??= ok ? undefined : `found ${text(found ?? null)}`;
+        return ok;
+      })
+    );
+    if (!holds) {
+      return `\`${criterion.text}\` is false: ${reason} ${where}`;
+    }
+  }
+  return undefined;
+}
+
+/** The status, JSON body and headers of `call`, an SDK call, also when it fails with an API error. */
+export async function sdkCall(call: () => Promise<Response>): Promise<Response> {
+  try {
+    return await call();
+  } catch (error) {
+    if (!(error instanceof APIError)) {
+      throw error;
+    }
+    let body: Json;
+    try {
+      body = parseJson(error.body);
+    } catch {
+      body = error.body;
+    }
+    return { status: error.status, body, headers: { ...error.headers } };
+  }
+}
+
+export function headersOf(headers: Headers): Record<string, string> {
+  const out: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    out[key] = value;
+  });
+  return out;
+}
+
+/** How long a call of another source description may take: {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow. */
+export function httpTimeoutMs(): number {
+  const seconds = Number(process.env["{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT"]);
+  return Math.ceil((Number.isFinite(seconds) && seconds > 0 ? seconds : 600) * 1000);
+}
+
+/** A call of an operation the SDK leaves out, with the SDK's base URL and credentials. */
+export async function httpCall(
+  method: string,
+  path: string,
+  query: [string, Json][],
+  headers: [string, Json][],
+  body: Json
+): Promise<Response> {
+  const url = new URL(BASE_URL!.replace(/\/+$/, "") + path);
+  for (const [name, value] of query) {
+    url.searchParams.append(name, text(value));
+  }
+  const sent = new Headers(headers.map(([name, value]): [string, string] => [name, text(value)]));
+{%- set auth = workflows.http_auth %}
+{%- if auth and auth.in == "query" %}
+  url.searchParams.append({{ auth.name | tojson }}, API_KEY!);
+{%- elif auth and auth.in == "cookie" %}
+  sent.append("cookie", `{{ auth.name }}=${encodeURIComponent(API_KEY!)}`);
+{%- elif auth %}
+  sent.set({{ auth.name | tojson }}, `{{ auth.prefix }}${API_KEY}`);
+{%- endif %}
+  const init: RequestInit = { method, headers: sent, signal: AbortSignal.timeout(httpTimeoutMs()) };
+  if (body !== undefined) {
+    sent.set("content-type", "application/json");
+    init.body = stringifyJson(body);
+  }
+  let response: globalThis.Response;
+  let content: string;
+  try {
+    response = await fetch(url, init);
+    content = await response.text();
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      assert.fail(`${method} ${path}: no response within ${httpTimeoutMs()} ms`);
+    }
+    throw error;
+  }
+  let parsed: Json;
+  try {
+    parsed = content === "" ? undefined : parseJson(content);
+  } catch {
+    parsed = content;
+  }
+  return { status: response.status, body: parsed, headers: headersOf(response.headers) };
+}
+
+/** Runs `call` until its response meets `criteria`, `limit` more times at most. */
+export async function step(
+  id: string,
+  call: () => Promise<Response>,
+  criteria: Json,
+  retry: { afterMs: number; limit: number }
+): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await call();
+    const reason = failure(response, criteria);
+    if (reason === undefined) {
+      return response;
+    }
+    if (attempt >= retry.limit) {
+      assert.fail(`step ${id}: ${reason}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, retry.afterMs));
+  }
+}
+
+/** The input of the environment variable `name`: its text, or the JSON it holds. */
+export function input(name: string, isText: boolean): Json {
+  const value = process.env[name];
+  assert.ok(value !== undefined, `set ${name}: the workflow reads it, and it has no default`);
+  return isText ? value : parseJson(value);
+}
+
+export function unique(name: string): string {
+  return `${name}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+{% for w in workflows.workflows %}
+
+test({{ w.id | tojson }}, { skip: SKIP }, async () => {
+  const client = new {{ sdk.client_name }}({ apiKey: API_KEY!, baseURL: BASE_URL! });
+  const ctx: Context = {};
+{%- for input in w.inputs %}
+  ctx[{{ ("inputs." ~ input.name) | tojson }}] = {% if input.unique %}unique({{ input.name | tojson }}){% elif input.env %}input("{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "true" if input.text else "false" }}){% else %}{{ input.value | tojson }}{% endif %};
+{%- endfor %}
+{%- for s in w.steps %}
+  {% if s.outputs %}{
+    const response = {% endif %}await step(
+      {{ s.id | tojson }},
+{%- if s.sdk %}
+{%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
+{%- set op = resource.operations[s.sdk.index] %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in s.sdk.path_args %}
+{%- if op.path_styles[arg.name] is defined and op.path_styles[arg.name].type is defined %}{% set args.list = args.list + [typed(arg, value(arg.value))] %}
+{%- else %}{% set args.list = args.list + ["str(" ~ value(arg.value) ~ ")"] %}{% endif %}
+{%- endfor %}
+{%- if s.sdk.body %}{% set args.list = args.list + [(s.sdk.body.schema | to_upper_camel_case) ~ "Serializer.parse(parseJson(stringifyJson(" ~ value(s.sdk.body.value) ~ ")))"] %}
+{%- elif op.request_body_schema_name is defined or op.request_body_json_type is defined %}{% set args.list = args.list + ["undefined"] %}{% endif %}
+{%- set options = namespace(list=[]) %}
+{%- for arg in s.sdk.query_args + s.sdk.header_args %}{% set options.list = options.list + [(arg.ident | ident("camel")) ~ ": " ~ typed(arg, value(arg.value))] %}{% endfor %}
+{%- if options.list %}{% set args.list = args.list + ["{ " ~ (options.list | join(", ")) ~ " }"] %}{% endif %}
+      () =>
+        sdkCall(async () => {
+          const { data, response } = await {{ docs.resource(resource.path) }}.{{ docs.method(op) }}({{ args.list | join(", ") }}).withResponse();
+{%- if s.sdk.response.kind in ["model", "list", "json"] %}
+          return { status: response.status, body: parseJson(stringifyJson({{ encoded(s.sdk.response, op) }})), headers: headersOf(response.headers) };
+{%- else %}
+          void data;
+          return { status: response.status, body: undefined, headers: headersOf(response.headers) };
+{%- endif %}
+        }),
+{%- else %}
+      () =>
+        httpCall(
+          {{ s.http.method | tojson }},
+          {{ s.http.path | tojson }}{% for arg in s.http.path_args %}.replace({{ ("{" ~ arg.name ~ "}") | tojson }}, encodeURIComponent(str({{ value(arg.value) }}))){% endfor %},
+          [{% for arg in s.http.query %}[{{ arg.name | tojson }}, {{ value(arg.value) }}]{% if not loop.last %}, {% endif %}{% endfor %}],
+          [{% for arg in s.http.headers %}[{{ arg.name | tojson }}, {{ value(arg.value) }}]{% if not loop.last %}, {% endif %}{% endfor %}],
+          {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}undefined{% endif %}
+        ),
+{%- endif %}
+      {{ value(s.success) }},
+      { afterMs: {{ s.retry.after_ms if s.retry else 0 }}, limit: {{ s.retry.limit if s.retry else 0 }} }
+    );
+{%- for o in s.outputs %}
+    ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] = {% if o.subject == "status" %}response.status{% elif o.subject == "header" %}response.headers[{{ o.header | tojson }}]{% else %}pointer(response.body, {{ o.pointer | tojson }}){% endif %};
+{%- endfor %}
+{%- if s.outputs %}
+  }
+{%- endif %}
+{%- endfor %}
+  void ctx;
+});
+{%- endfor %}

@@ -1,0 +1,359 @@
+{% import "docs.jinja" as docs -%}
+{% set _ = set_summary_filename("arazzo_workflows.rs") -%}
+{#- A Rust string literal of `s`, raw when it can be. -#}
+{% macro text(s) %}{% if "\"#" in s or "\n" in s or "\r" in s %}{{ s | rust_str }}{% else %}r#"{{ s }}"#{% endif %}{% endmacro -%}
+{% macro value(v) %}wf_resolve({{ text(v | tojson) }}, &ctx){% endmacro -%}
+{#- Whether a parameter of `kind` is text in Rust, so that a number is sent as its digits. -#}
+{% macro is_text(arg) %}{{ "false" if arg.kind in ["integer", "number", "boolean", "list"] else "true" }}{% endmacro -%}
+// this file is @generated
+//! The Arazzo workflows of perseid.toml, run against the server at `{{ sdk.env_prefix }}_TEST_BASE_URL`
+//! with the API key `{{ sdk.env_prefix }}_TEST_API_KEY`. Skipped unless both are set.
+#![allow(deprecated, dead_code, clippy::all, unused_mut, unused_variables, unused_assignments)]
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// The values expressions read: `inputs.<name>` and `steps.<id>.outputs.<name>`.
+type Context = BTreeMap<String, Value>;
+
+/// The status, JSON body and headers, by lowercase name, of a response.
+type Response = (u16, Value, BTreeMap<String, String>);
+
+type HeaderMap = {{ sdk.rust_crate }}::api::http::HeaderMap;
+
+/// The client of the server at `{{ sdk.env_prefix }}_TEST_BASE_URL`, or `None` to skip.
+fn wf_client() -> Option<{{ sdk.rust_crate }}::api::{{ sdk.client_name }}> {
+    let base_url = std::env::var("{{ sdk.env_prefix }}_TEST_BASE_URL").ok().filter(|v| !v.is_empty());
+    let api_key = std::env::var("{{ sdk.env_prefix }}_TEST_API_KEY").ok().filter(|v| !v.is_empty());
+    let (Some(base_url), Some(api_key)) = (base_url, api_key) else {
+        eprintln!("skipped: set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows");
+        return None;
+    };
+    Some(
+        {{ sdk.rust_crate }}::api::{{ sdk.client_name }}::builder()
+            .token(api_key)
+            .base_url(base_url)
+            .build()
+            .unwrap(),
+    )
+}
+
+/// The JSON template `text` with the values of its expressions.
+fn wf_resolve(text: &str, ctx: &Context) -> Value {
+    wf_fill(&serde_json::from_str(text).unwrap(), ctx)
+}
+
+fn wf_fill(template: &Value, ctx: &Context) -> Value {
+    match template {
+        Value::Array(items) => items.iter().map(|item| wf_fill(item, ctx)).collect(),
+        Value::Object(map) => {
+            if let Some(Value::String(name)) = map.get("$expr") {
+                return ctx
+                    .get(name)
+                    .unwrap_or_else(|| panic!("`{name}` has no value"))
+                    .clone();
+            }
+            if let Some(Value::Array(parts)) = map.get("$concat") {
+                return parts.iter().map(|part| wf_text(&wf_fill(part, ctx))).collect::<String>().into();
+            }
+            map.iter().map(|(k, v)| (k.clone(), wf_fill(v, ctx))).collect()
+        }
+        other => other.clone(),
+    }
+}
+
+fn wf_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// The JSON `value` as a `T`, a scalar as its text when `text`.
+fn wf_typed<T: serde::de::DeserializeOwned>(value: Value, text: bool) -> T {
+    let value = match value {
+        Value::Number(_) | Value::Bool(_) if text => Value::String(wf_text(&value)),
+        value => value,
+    };
+    serde_json::from_value(value.clone()).unwrap_or_else(|error| panic!("{value}: {error}"))
+}
+
+/// The JSON `value` as a value of the field `field` reads.
+fn wf_field<O, T: serde::de::DeserializeOwned>(_field: fn(&O) -> &T, value: Value, text: bool) -> T {
+    wf_typed(value, text)
+}
+
+/// The value at the JSON pointer `pointer` of `value`, `null` when there is none.
+fn wf_pointer(value: &Value, pointer: &str) -> Value {
+    let mut value = value;
+    let mut length = Value::Null;
+    for token in pointer.split('/').skip(1) {
+        let key = token.replace("~1", "/").replace("~0", "~");
+        value = match value {
+            Value::Object(map) => map.get(&key).unwrap_or(&Value::Null),
+            Value::Array(items) if key == "length" => {
+                length = items.len().into();
+                &length
+            }
+            Value::Array(items) => key.parse::<usize>().ok().and_then(|i| items.get(i)).unwrap_or(&Value::Null),
+            _ => return Value::Null,
+        };
+    }
+    value.clone()
+}
+
+fn wf_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::<String, String>::new();
+    for (name, value) in headers {
+        let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+        out.entry(name.as_str().to_owned())
+            .and_modify(|v| *v = format!("{v}, {value}"))
+            .or_insert(value);
+    }
+    out
+}
+
+/// A number, from a number or numeric text.
+fn wf_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Whether JSON `a` equals `b`, text equalling the scalar it spells, as headers do.
+fn wf_same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::String(text), Value::Number(_) | Value::Bool(_))
+        | (Value::Number(_) | Value::Bool(_), Value::String(text)) => {
+            *text == wf_text(if a.is_string() { b } else { a })
+        }
+        _ => a == b,
+    }
+}
+
+/// Why `response` fails `criteria`, or `None`. Without criteria, it needs a 2xx status.
+fn wf_failure(response: &Response, criteria: &Value) -> Option<String> {
+    let (status, body, headers) = response;
+    let criteria = criteria.as_array().unwrap();
+    if criteria.is_empty() {
+        return (!(200..300).contains(status)).then(|| format!("status {status}: {body}"));
+    }
+    for criterion in criteria {
+        let mut reason = None;
+        let holds = criterion["any"].as_array().unwrap().iter().any(|group| {
+            group.as_array().unwrap().iter().all(|clause| {
+                let found = match clause["subject"].as_str() {
+                    Some("status") => Value::from(*status),
+                    Some("header") => headers
+                        .get(clause["name"].as_str().unwrap())
+                        .map_or(Value::Null, |v| Value::String(v.clone())),
+                    _ => wf_pointer(body, clause["pointer"].as_str().unwrap()),
+                };
+                let expected = &clause["value"];
+                let ordered = wf_number(&found).zip(wf_number(expected));
+                let ok = match clause["op"].as_str().unwrap() {
+                    "==" => wf_same(&found, expected),
+                    "!=" => !wf_same(&found, expected),
+                    "<" => ordered.is_some_and(|(n, e)| n < e),
+                    "<=" => ordered.is_some_and(|(n, e)| n <= e),
+                    ">" => ordered.is_some_and(|(n, e)| n > e),
+                    _ => ordered.is_some_and(|(n, e)| n >= e),
+                };
+                if !ok && reason.is_none() {
+                    reason = Some(format!("found {found}"));
+                }
+                ok
+            })
+        });
+        if !holds {
+            let reason = reason.unwrap_or_default();
+            return Some(format!("`{}` is false: {reason} (status {status}, body {body})", wf_text(&criterion["text"])));
+        }
+    }
+    None
+}
+
+/// The status, JSON body and headers of an SDK call, also when it fails with an API error.
+fn wf_sdk_result<T: serde::Serialize>(result: Result<(u16, HeaderMap, Option<T>), {{ sdk.rust_crate }}::error::Error>) -> Response {
+    match result {
+        Ok((status, headers, data)) => (status, data.map_or(Value::Null, |data| serde_json::to_value(data).unwrap()), wf_headers(&headers)),
+        Err({{ sdk.rust_crate }}::error::Error::Api(error)) => {
+            let body = serde_json::from_slice(&error.body)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&error.body).into_owned()));
+            (error.status.as_u16(), body, wf_headers(&error.headers))
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// The input of the environment variable `name`: its text, or the JSON it holds.
+fn wf_input(name: &str, text: bool) -> Value {
+    let value = std::env::var(name)
+        .unwrap_or_else(|_| panic!("set {name}: the workflow reads it, and it has no default"));
+    match text {
+        true => Value::String(value),
+        false => serde_json::from_str(&value).unwrap_or_else(|error| panic!("{name}: {error}")),
+    }
+}
+
+/// A call of an operation the SDK leaves out, with the SDK's base URL and credentials.
+async fn wf_http_call(method: &str, path: &str, query: &[(&str, Value)], headers: &[(&str, Value)], body: Option<Value>) -> Response {
+    use http_body_util::BodyExt as _;
+
+    let api_key = std::env::var("{{ sdk.env_prefix }}_TEST_API_KEY").unwrap();
+    let mut url = url::Url::parse(&(std::env::var("{{ sdk.env_prefix }}_TEST_BASE_URL").unwrap().trim_end_matches('/').to_owned() + path)).unwrap();
+    for (name, value) in query {
+        url.query_pairs_mut().append_pair(name, &wf_text(value));
+    }
+{%- set auth = workflows.http_auth %}
+{%- if auth and auth.in == "query" %}
+    url.query_pairs_mut().append_pair({{ auth.name | rust_str }}, &api_key);
+{%- endif %}
+    let mut request = {{ sdk.rust_crate }}::api::http::Request::builder().method(method).uri(url.as_str());
+    for (name, value) in headers {
+        request = request.header(*name, wf_text(value));
+    }
+{%- if auth and auth.in == "cookie" %}
+    request = request.header("cookie", format!("{}={}", {{ auth.name | rust_str }}, url::form_urlencoded::byte_serialize(api_key.as_bytes()).collect::<String>()));
+{%- elif auth and auth.in == "header" %}
+    request = request.header({{ auth.name | rust_str }}, format!("{}{}", {{ auth.prefix | rust_str }}, api_key));
+{%- endif %}
+    let content = match body {
+        Some(body) => {
+            request = request.header("content-type", "application/json");
+            body.to_string()
+        }
+        None => String::new(),
+    };
+    let request = request.body(http_body_util::Full::new(bytes::Bytes::from(content))).unwrap();
+    let mut connector = hyper_util::client::legacy::connect::HttpConnector::new();
+    connector.enforce_http(false);
+    #[cfg(feature = "rustls-tls")]
+    let connector = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_provider_and_native_roots(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        .unwrap()
+        .https_or_http()
+        .enable_http1()
+        .wrap_connector(connector);
+    let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector);
+    let exchange = async {
+        let response = client.request(request).await.unwrap();
+        let status = response.status().as_u16();
+        let headers = wf_headers(response.headers());
+        (status, headers, response.into_body().collect().await.unwrap().to_bytes())
+    };
+    let (status, headers, bytes) = tokio::time::timeout(wf_http_timeout(), exchange)
+        .await
+        .unwrap_or_else(|_| panic!("{method} {path}: no response within {:?}", wf_http_timeout()));
+    if bytes.is_empty() {
+        return (status, Value::Null, headers);
+    }
+    let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, body, headers)
+}
+
+/// How long a call of another source description may take: `{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT`
+/// seconds, 10 minutes by default, as test endpoints such as a clock's advance can be slow.
+fn wf_http_timeout() -> Duration {
+    let seconds = std::env::var("{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT").ok().and_then(|s| s.parse().ok());
+    Duration::from_secs(seconds.unwrap_or(600))
+}
+
+/// Taken by each workflow: they run one at a time, as in the other languages, since they move
+/// shared server state.
+static WF_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Waits `after_ms` before attempt `attempt` of step `id`, or fails with `reason` after `limit` retries.
+async fn wf_retry(id: &str, reason: String, attempt: u64, after_ms: u64, limit: u64) {
+    if attempt > limit {
+        panic!("step {id}: {reason}");
+    }
+    tokio::time::sleep(Duration::from_millis(after_ms)).await;
+}
+
+fn wf_unique(name: &str) -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    format!("{name}-{:x}", nanos ^ u128::from(std::process::id()))
+}
+{% for w in workflows.workflows %}
+{%- if w.summary %}
+
+/// {{ w.summary | replace("\n", " ") }}
+{%- else %}
+{% endif %}
+#[tokio::test]
+async fn {{ w.id | to_snake_case | to_rust_ident }}() {
+    let Some(client) = wf_client() else {
+        return;
+    };
+    let _serial = WF_SERIAL.lock().await;
+    let mut ctx = Context::new();
+{%- for input in w.inputs %}
+    ctx.insert({{ ("inputs." ~ input.name) | rust_str }}.into(), {% if input.unique %}wf_unique({{ input.name | rust_str }}).into(){% elif input.env %}wf_input("{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}", {{ "true" if input.text else "false" }}){% else %}serde_json::from_str({{ text(input.value | tojson) }}).unwrap(){% endif %});
+{%- endfor %}
+{%- for s in w.steps %}
+    let response = {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+{%- if s.sdk %}
+{%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
+{%- set op = resource.operations[s.sdk.index] %}
+{%- set options_name = (resource.name | to_upper_camel_case) ~ (op.name | to_upper_camel_case) ~ "Options" %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in s.sdk.path_args %}
+{%- if op.path_styles[arg.name] is defined and op.path_styles[arg.name].type is defined %}{% set args.list = args.list + ["wf_typed(" ~ value(arg.value) ~ ", " ~ is_text(arg) ~ ")"] %}
+{%- else %}{% set args.list = args.list + ["&wf_typed::<String>(" ~ value(arg.value) ~ ", true)"] %}{% endif %}
+{%- endfor %}
+{%- if s.sdk.body %}
+{%- set body = "wf_typed::<" ~ sdk.rust_crate ~ "::models::" ~ (s.sdk.body.schema | to_upper_camel_case) ~ ">(" ~ value(s.sdk.body.value) ~ ", false)" %}
+{%- set args.list = args.list + (["Some(" ~ body ~ ")"] if op.request_body_optional else [body]) %}
+{%- elif op.request_body_schema_name is defined %}{% set args.list = args.list + ["None"] %}
+{%- endif %}
+{%- if op | has_query_or_header_params %}
+{%- set required = namespace(list=[]) %}
+{%- for p in op.query_params + op.header_params if p.required %}
+{%- for arg in s.sdk.query_args + s.sdk.header_args if arg.name == p.name %}{% set required.list = required.list + ["wf_field(|o: &" ~ sdk.rust_crate ~ "::api::" ~ options_name ~ "| &o." ~ (p.ident | to_rust_ident) ~ ", " ~ value(arg.value) ~ ", " ~ is_text(arg) ~ ")"] %}{% endfor %}
+{%- endfor %}
+{%- set options = namespace(text=sdk.rust_crate ~ "::api::" ~ options_name ~ "::new(" ~ (required.list | join(", ")) ~ ")") %}
+{%- for arg in s.sdk.query_args + s.sdk.header_args if not arg.required %}{% set options.text = options.text ~ ".maybe_" ~ (arg.ident | to_rust_ident | replace("r#", "")) ~ "(Some(wf_typed(" ~ value(arg.value) ~ ", " ~ is_text(arg) ~ ")))" %}{% endfor %}
+{%- set args.list = args.list + [options.text] %}
+{%- endif %}
+{%- set call = docs.resource(resource.path) ~ "." ~ docs.method(op) ~ "(" ~ (args.list | join(", ")) ~ ")" %}
+{%- if s.sdk.response.paginated %}
+            let result = {{ call }}.with_response().await.map(|r| { let (status, headers, page) = r.into_parts(); (status.as_u16(), headers, Some(page.into_inner())) });
+{%- elif s.sdk.response.kind in ["model", "list", "json"] %}
+            let result = {{ call }}.with_response().await.map(|r| { let (status, headers, data) = r.into_parts(); (status.as_u16(), headers, Some(data)) });
+{%- else %}
+            let result = {{ call }}.with_response().await.map(|r| (r.status().as_u16(), r.headers().clone(), None::<Value>));
+{%- endif %}
+            let response = wf_sdk_result(result);
+{%- else %}
+            let path = {{ s.http.path | rust_str }}{% for arg in s.http.path_args %}.replace({{ ("{" ~ arg.name ~ "}") | rust_str }}, &url::form_urlencoded::byte_serialize(wf_text(&{{ value(arg.value) }}).as_bytes()).collect::<String>().replace('+', "%20")){% endfor %};
+            let response = wf_http_call(
+                {{ s.http.method | rust_str }},
+                &path,
+                &[{% for arg in s.http.query %}({{ arg.name | rust_str }}, {{ value(arg.value) }}){% if not loop.last %}, {% endif %}{% endfor %}],
+                &[{% for arg in s.http.headers %}({{ arg.name | rust_str }}, {{ value(arg.value) }}){% if not loop.last %}, {% endif %}{% endfor %}],
+                {% if s.http.body is not none %}Some({{ value(s.http.body) }}){% else %}None{% endif %},
+            )
+            .await;
+{%- endif %}
+            let criteria = {{ value(s.success) }};
+            match wf_failure(&response, &criteria) {
+                None => break response,
+                Some(reason) => wf_retry({{ s.id | rust_str }}, reason, attempt, {{ s.retry.after_ms if s.retry else 0 }}, {{ s.retry.limit if s.retry else 0 }}).await,
+            }
+        }
+    };
+{%- for o in s.outputs %}
+    ctx.insert({{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | rust_str }}.into(), {% if o.subject == "status" %}response.0.into(){% elif o.subject == "header" %}response.2.get({{ o.header | rust_str }}).map_or(Value::Null, |v| Value::String(v.clone())){% else %}wf_pointer(&response.1, {{ o.pointer | rust_str }}){% endif %});
+{%- endfor %}
+{%- endfor %}
+}
+{%- endfor %}

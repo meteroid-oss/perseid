@@ -230,6 +230,14 @@
     "webhooks": {
       "description": "Installs the Standard Webhooks signature verifier in every SDK.",
       "type": "boolean"
+    },
+    "workflows": {
+      "description": "Arazzo 1.0 files, relative to perseid.toml (`*` matches in file names): each workflow becomes a test of every SDK, run against the server of `<ENV_PREFIX>_TEST_BASE_URL`.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "additionalProperties": false,

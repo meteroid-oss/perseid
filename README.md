@@ -83,7 +83,7 @@ var pets = await petstore.Pets.ListAsync(new() { Limit = 10, Status = PetStatus.
 | Data | Cursor, page and offset pagination, server-sent events, file uploads |
 | Models | Enums and unions that keep values the SDK does not know, unknown properties sent back |
 | Webhooks | An opt-in [Standard Webhooks](https://www.standardwebhooks.com) verifier in every language |
-| Tests | A test per operation in every SDK, run in process against the response the spec declares |
+| Tests | A test per operation in every SDK, run in process against the response the spec declares, and [Arazzo workflows](docs/workflows.md) run against a live server |
 | Docs | An `api.md` per SDK, regenerated with the code, and a README calling your API's own operations |
 | Specs | Swagger 2.0, OpenAPI 3.0, 3.1 and 3.2, external `$ref`s, parameter styles, nullable and recursive schemas, webhook-only specs |
 | Customizing | Middleware, resource snippets, ejectable templates |
@@ -165,6 +165,7 @@ signs in with `GH_TOKEN`, `GITHUB_TOKEN`, the token `gh` stores, or a browser lo
 - [Configuration](docs/configuration.md): every key of `perseid.toml`
 - [Languages](docs/languages.md): what each SDK looks like
 - [Auth, pagination, streaming, raw responses and encoding](docs/features.md)
+- [Workflows](docs/workflows.md): Arazzo workflows as tests of every SDK, against a live server
 - [Customizing](docs/customizing.md): handwritten code, middleware, snippets, templates, webhooks
 - [Testing](docs/testing.md): how perseid itself is tested, for contributors
 - [Migrating from Stainless](docs/migrating-from-stainless.md): `perseid init --from stainless.yml`, and what changes for your users

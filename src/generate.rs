@@ -92,6 +92,7 @@ fn layout(language: &str, context: &Value) -> (PathBuf, Vec<(&'static str, PathB
         if context["round_trips"] == true {
             tasks.push(("api_round_trips", round_trips_dir(language, context)));
         }
+        tasks.push(("api_workflows", round_trips_dir(language, context)));
     }
     (runtime, tasks)
 }
@@ -262,7 +263,10 @@ fn render(
         origin: format!("runtime/{language}"),
     };
     let api = sdk_api(config, sdk, context, spec)?;
-    let globals = serde_json::Map::from_iter([("sdk".to_owned(), context.clone())]);
+    let mut globals = serde_json::Map::from_iter([("sdk".to_owned(), context.clone())]);
+    if context["tests"] == true && !config.workflows.is_empty() {
+        globals.insert("workflows".to_owned(), workflows(config, root, spec, &api)?);
+    }
     let mut produced = draw(&api, &globals, &layout, context, extension, stage)?;
     if context["tests"] == true && context["round_trips"] == true && !api.types.is_empty() {
         let path = clean(&round_trips_data(language, context));
@@ -274,6 +278,19 @@ fn render(
     }
     checked(stage, &produced)?;
     Ok(produced)
+}
+
+/// The workflows of perseid.toml's Arazzo files, compiled against the SDK's `api`.
+fn workflows(config: &Config, root: &Path, spec: &str, api: &crate::api::Api) -> Result<Value> {
+    let documents = crate::arazzo::load(&config.workflows, root)?;
+    let value: Value = serde_json::from_str(spec)?;
+    let spec = crate::arazzo::Spec {
+        location: &config.spec,
+        root,
+        value: &value,
+        api,
+    };
+    crate::arazzo::compile(&documents, &spec)
 }
 
 /// Renders the templates of `layout` against `api` as the SDK of `extension` sees it, then copies

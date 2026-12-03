@@ -1,0 +1,175 @@
+arazzo: 1.0.1
+info:
+  title: Shop workflows
+  version: 1.0.0
+sourceDescriptions:
+  - name: shop
+    url: ../workflows.yaml
+    type: openapi
+  - name: testing
+    url: ./testing.yaml
+    type: openapi
+workflows:
+  - workflowId: credentials
+    summary: The key authenticates.
+    steps:
+      - stepId: list
+        operationId: listCustomers
+        parameters: [{ name: limit, in: query, value: 1 }]
+        successCriteria: [{ condition: $statusCode == 200 || $statusCode == 204 }]
+
+  - workflowId: customerLifecycle
+    summary: Create a customer, find it, delete it.
+    inputs:
+      type: object
+      properties:
+        alias:
+          type: string
+          description: Unique on each run, as no default is given.
+        name:
+          type: string
+          default: Ada Lovelace
+    steps:
+      - stepId: create
+        operationId: createCustomer
+        requestBody:
+          contentType: application/json
+          payload:
+            name: $inputs.name
+            alias: $inputs.alias
+            currency: EUR
+            tags: ["vip", "ref-{$inputs.alias}"]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/currency == 'EUR'
+          - condition: $response.body#/balance >= 0
+        outputs:
+          id: $response.body#/id
+          alias: $response.body#/alias
+      - stepId: retrieve
+        operationId: getCustomer
+        parameters:
+          - name: customer_id
+            in: path
+            value: $steps.create.outputs.id
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/name == "Ada Lovelace"
+          - condition: $response.body#/tags/1 != 'vip'
+      - stepId: find
+        operationId: listCustomers
+        parameters:
+          - { name: alias, in: query, value: $steps.create.outputs.alias }
+          - { name: currency, in: query, value: EUR }
+          - { name: limit, in: query, value: 10 }
+        successCriteria:
+          - condition: $response.body#/data/0/name == 'Ada Lovelace'
+          - condition: $response.body#/data/length == 1
+          - condition: ($response.body#/has_more == false || $response.body#/data/length > 1) && $response.header.Request-Id != null
+          - condition: $response.body#/data/0/id == $steps.create.outputs.id
+        outputs:
+          found: $response.body#/data/0/id
+      - stepId: delete
+        operationId: deleteCustomer
+        parameters:
+          - { name: customer_id, in: path, value: $steps.find.outputs.found }
+        successCriteria:
+          - condition: $statusCode == 204
+      - stepId: gone
+        operationId: getCustomer
+        parameters:
+          - { name: customer_id, in: path, value: $steps.create.outputs.id }
+        successCriteria:
+          - condition: $statusCode == 404
+          - condition: $response.body#/message == 'no such customer'
+    outputs:
+      customer: $steps.create.outputs.id
+
+  - workflowId: exportPolling
+    summary: Export a customer, then poll the export until it is done.
+    steps:
+      - stepId: customer
+        operationId: createCustomer
+        requestBody:
+          payload: { name: Grace, alias: "grace-{$inputs.suffix}", currency: USD }
+        outputs:
+          id: $response.body#/id
+      - stepId: export
+        operationId: $sourceDescriptions.shop.createExport
+        parameters:
+          - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+          - { name: format, in: query, value: csv }
+          - { name: Idempotency-Key, in: header, value: "export-{$inputs.suffix}" }
+        successCriteria:
+          - condition: $statusCode == 202
+          - condition: $response.body#/status == 'pending'
+        outputs:
+          id: $response.body#/id
+      - stepId: replay
+        operationId: createExport
+        parameters:
+          - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+          - { name: format, in: query, value: csv }
+          - { name: Idempotency-Key, in: header, value: "export-{$inputs.suffix}" }
+        successCriteria:
+          - condition: $response.header.Idempotent-Replayed == 'true' && $response.body#/id == $steps.export.outputs.id
+        outputs:
+          request: $response.header.Request-Id
+      - stepId: poll
+        operationId: getExport
+        parameters:
+          - { name: export_id, in: path, value: $steps.export.outputs.id }
+        successCriteria:
+          - condition: $response.body#/status == 'done'
+        onFailure:
+          - name: wait
+            type: retry
+            retryAfter: 0.1
+            retryLimit: 10
+        outputs:
+          rows: $response.body#/rows
+    inputs:
+      type: object
+      properties:
+        suffix: { type: string }
+
+  - workflowId: testEndpoint
+    summary: Complete an export through an endpoint only test servers have.
+    inputs:
+      type: object
+      properties:
+        suffix: { type: string }
+        rows: { type: integer, description: Read from SHOP_TEST_INPUT_ROWS. }
+        format: { type: string, default: json }
+    steps:
+      - stepId: customer
+        operationId: createCustomer
+        requestBody:
+          payload: { name: Alan, alias: "alan-{$inputs.suffix}", currency: EUR }
+        outputs:
+          id: $response.body#/id
+      - stepId: export
+        operationId: createExport
+        parameters:
+          - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+          - { name: format, in: query, value: $inputs.format }
+        successCriteria:
+          - condition: $response.body#/format == 'json'
+        outputs:
+          id: $response.body#/id
+      - stepId: complete
+        operationId: completeExport
+        parameters:
+          - { name: export_id, in: path, value: $steps.export.outputs.id }
+        requestBody:
+          payload: { rows: $inputs.rows }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == 'done'
+      - stepId: check
+        operationId: getExport
+        parameters:
+          - { name: export_id, in: path, value: $steps.export.outputs.id }
+        successCriteria:
+          - condition: $response.body#/rows == $inputs.rows
+          - condition: $response.body#/status == 'done'

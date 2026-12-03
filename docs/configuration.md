@@ -22,6 +22,7 @@ timeout = 60                        # seconds
 webhooks = false                    # install the Standard Webhooks verifier
 tests = true                        # generate a test per operation
 round_trips = false                 # also decode and encode sample JSON of every model
+workflows = ["scenarios/*.arazzo.yaml"] # Arazzo workflows, tests run against a live server
 untagged_unions = "best-match"       # or "json" for untyped JSON, see "Unions of objects"
 header_prefix = "acme"              # SDK headers: acme-retry-count...; kebab-case name by default
 user_agent = "acme"                 # User-Agent prefix; kebab-case name by default
@@ -168,6 +169,7 @@ Each key is also a key of the [language tables](#language-tables), which overrid
 | `webhooks` | `false` | `true` installs the [webhook verifier](customizing.md#webhooks) |
 | `tests` | `true` | `false` leaves out the [generated tests](languages.md#tests) |
 | `round_trips` | `false` | `true` adds the [round trips](languages.md#round-trips) of every model to the generated tests |
+| `workflows` | `[]` | Arazzo files, relative to `perseid.toml`, whose workflows become [tests run against a live server](workflows.md). Top level only |
 | `untagged_unions` | `"best-match"` | `"json"` types [unions no property tells apart](#unions-of-objects) as untyped JSON |
 | `header_prefix` | kebab-case `name` | Prefix of the headers the SDKs send on their own: `acme-retry-count` |
 | `user_agent` | kebab-case `name` | Prefix of the `User-Agent` header |

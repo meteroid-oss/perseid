@@ -53,6 +53,7 @@ jobs:
           - tests/fixtures/edge-swagger2.yaml
           - tests/fixtures/edge-nested.yaml
           - tests/fixtures/petstore-swagger2.json
+          - tests/fixtures/workflows.yaml
           - https://raw.githubusercontent.com/meteroid-oss/meteroid-clients/main/spec/openapi.json
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +84,9 @@ jobs:
           mkdir sdk && cd sdk
           perseid init --sdks rust,typescript,python,go,java,csharp --spec "${{ startsWith(matrix.spec, 'https') && matrix.spec || format('{0}/{1}', github.workspace, matrix.spec) }}"
           sed -i '/^name = /a round_trips = true' perseid.toml
+          if [ "${{ endsWith(matrix.spec, 'workflows.yaml') }}" = true ]; then
+            sed -i '/^name = /a workflows = ["${{ github.workspace }}/tests/fixtures/workflows/*.arazzo.yaml"]' perseid.toml
+          fi
           perseid generate
           perseid generate --check
       - working-directory: ${{ runner.temp }}/sdk/rust
@@ -112,6 +116,12 @@ jobs:
         run: |
           for language in typescript python go java rust csharp; do
             tests/features/run.sh "$language" "$RUNNER_TEMP/sdk/$language"
+          done
+      - name: Arazzo workflows against a mock server
+        if: endsWith(matrix.spec, 'workflows.yaml')
+        run: |
+          for language in typescript python go java rust csharp; do
+            tests/workflows/run.sh "$language" "$RUNNER_TEMP/sdk/$language"
           done
 
   # Runtime behaviour (retries, idempotency, middleware, webhooks) and torture round trips,

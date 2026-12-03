@@ -8,6 +8,7 @@ perseid is tested in layers, from the generator to SDKs running against a server
 | [Edge fixtures](#edge-fixtures) | `tests/fixtures/` | CI, every language |
 | [Mock server scenarios](#mock-server-scenarios) | `tests/features/` | `tests/features/run.sh <language> <sdk-dir>` |
 | [Schema-derived round trips](#schema-derived-round-trips) | `round_trips = true` | CI, every language |
+| [Workflows](#workflows) | `tests/fixtures/workflows/` | `tests/workflows/run.sh <language> <sdk-dir>` |
 | [Runtime tests](#runtime-tests) | `tests/sdk/<language>` | `tests/sdk/run.sh <language>` |
 | [Real-world specs](#real-world-specs) | `real-world.yml` | Weekly, and on pull requests touching `src/`, `templates/` or `runtime/` |
 
@@ -49,6 +50,17 @@ per union variant and enum value), and compares the JSON. Models agree with the 
 handwritten cases. TypeScript also runs them with `int64 = "bigint"` and `"string"`, in `tests/sdk/run.sh`.
 
 The hidden `perseid samples --out samples.json` writes the same samples, to inspect them.
+
+## Workflows
+
+`tests/fixtures/workflows.yaml` and the Arazzo files of `tests/fixtures/workflows/` exercise
+[workflows](workflows.md): SDK steps, a step of another source description, inputs, outputs,
+criteria and a polling retry. `tests/workflows/mock_server.py` serves them, with state.
+
+- The Rust core (parsing, what is rejected and why) is tested in `src/arazzo/tests.rs`.
+- CI generates the fixture with `workflows = [...]` and runs each SDK's workflow tests against
+  the mock with `tests/workflows/run.sh`, which sets `SHOP_TEST_BASE_URL`, `SHOP_TEST_API_KEY` and
+  the input `SHOP_TEST_INPUT_ROWS`.
 
 ## Runtime tests
 
