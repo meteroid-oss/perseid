@@ -2651,6 +2651,49 @@ components:
 }
 
 #[test]
+fn patch_decimals_and_empty_go_collections_encode_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = r##"
+openapi: 3.1.0
+info: { title: Edge, version: "1" }
+paths:
+  /wallets/{id}:
+    patch:
+      operationId: update_wallet
+      tags: [wallets]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/WalletPatch" } } } }
+      responses:
+        "200":
+          description: ok
+          content: { application/json: { schema: { $ref: "#/components/schemas/WalletPatch" } } }
+components:
+  schemas:
+    WalletPatch:
+      type: object
+      properties:
+        limit: { type: [string, "null"], format: decimal }
+        tags: { type: array, items: { type: string } }
+        labels: { type: object, additionalProperties: { type: string } }
+"##;
+    fs::write(dir.path().join("openapi.yaml"), spec).unwrap();
+    let (ok, out) = perseid(dir.path(), &["init", "--sdks", "go,csharp"]);
+    assert!(ok, "{out}");
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let patch = fs::read_to_string(dir.path().join("csharp/Edge/Models/WalletPatch.cs")).unwrap();
+    assert!(
+        patch.contains("[JsonConverter(typeof(MaybeUnsetDecimalConverter<decimal?>))]"),
+        "{patch}"
+    );
+    assert!(!patch.contains("JsonNumberHandling"), "{patch}");
+    let go = fs::read_to_string(dir.path().join("go/wallet_patch.go")).unwrap();
+    assert!(go.contains(r#"`json:"tags,omitzero"`"#), "{go}");
+    assert!(go.contains(r#"`json:"labels,omitzero"`"#), "{go}");
+    assert!(go.contains(r#"`json:"limit,omitempty"`"#), "{go}");
+}
+
+#[test]
 fn unsupported_constructs_are_listed_with_their_operation_or_schema() {
     let dir = tempfile::tempdir().unwrap();
     let spec = r##"

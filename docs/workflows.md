@@ -86,16 +86,16 @@ workflows:
 
 Anything else fails generation: `operationPath`, `workflowId` and `dependsOn`, `onSuccess`, `goto`
 and `end` actions, criteria on actions, `jsonpath`, `regex` and `context` criteria, `$request.*`, `$url` and other expressions, workflow `parameters`, `components` other
-than `inputs`, cookie parameters, non-JSON bodies, and operations the SDK leaves out with
-`exclude`, `only` or `x-internal`.
+than `inputs`, cookie parameters, and non-JSON bodies.
 
 ## How a step runs
 
 - A step of the spec calls the SDK's method, with the arguments typed as the SDK takes them: path
   parameters, query and header parameters, the body decoded into its model.
-- A step of another source description is a plain HTTP call, to the same base URL, with the API
-  key sent the way the scheme the spec requires first sends it (a bearer token without any). It is
-  meant for endpoints only test servers have: resetting state, advancing a clock. It waits up to
+- A step of another source description, or of an operation the SDK leaves out with `exclude`,
+  `only` or `x-internal`, is a plain HTTP call, to the same base URL, with the API key sent the way
+  the scheme the spec requires first sends it (a bearer token without any). It is meant for
+  endpoints only test servers have: resetting state, advancing a clock. It waits up to
   10 minutes, or `<ENV_PREFIX>_TEST_HTTP_TIMEOUT` seconds; SDK calls keep the client's timeout.
 - The response body a criterion or output reads is the model the SDK decoded, encoded again by
   the SDK's serializer. A field the model drops does not reach the test. A failed call answers

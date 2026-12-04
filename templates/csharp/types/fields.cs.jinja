@@ -14,11 +14,11 @@
 [JsonPropertyName({{ field.name | tojson }})]
 {%- if patch %}
 [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-[JsonConverter(typeof(MaybeUnsetConverter<{{ ty }}>))]
+[JsonConverter(typeof(MaybeUnset{{ "Decimal" if "decimal" in ty else "" }}Converter<{{ ty }}>))]
 {%- elif field.required and field.nullable %}
 [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
 {%- endif %}
-{%- if "decimal" in ty %}
+{%- if "decimal" in ty and not patch %}
 [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)]
 {%- endif %}
 {#- C# rejects `[Obsolete]` on required members. #}

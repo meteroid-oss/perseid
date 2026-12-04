@@ -324,7 +324,7 @@ fn workflow(workflow: &Value, sources: &mut Sources, spec: &Spec, at: &At) -> Re
     Ok(json!({
         "id": at.workflow,
         "file": at.file,
-        "summary": workflow["summary"],
+        "summary": workflow["summary"].as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")),
         "inputs": inputs,
         "steps": steps,
         "outputs": outputs,
@@ -452,9 +452,14 @@ fn step(step: &Value, sources: &mut Sources, spec: &Spec, scope: &Scope, at: &At
         }
         None => (own_or_other(operation, sources, spec, at)?, operation),
     };
-    let mut compiled = match source == sources.own {
-        true => json!({ "sdk": sdk_call(id, params, body, spec, at)? }),
-        false => json!({ "http": http_call(sources.document(&source)?, id, params, body, at)? }),
+    let in_sdk = (spec.api.resources.values())
+        .any(|resource| resource.operations.iter().any(|op| op.id == id));
+    let mut compiled = match (source == sources.own, in_sdk) {
+        (true, true) => json!({ "sdk": sdk_call(id, params, body, spec, at)? }),
+        (true, false) => json!({ "http": http_call(spec.value, id, params, body, at)? }),
+        (false, _) => {
+            json!({ "http": http_call(sources.document(&source)?, id, params, body, at)? })
+        }
     };
     // The types of the JSON bodies the operation answers with: success, then errors.
     let bodies =
@@ -604,9 +609,7 @@ fn sdk_call(
         let index = (resource.operations.iter()).position(|op| op.id == id && !op.stream)?;
         Some((resource, index))
     });
-    let Some((resource, index)) = found else {
-        bail!("{at}: `{id}` is left out of the SDK (`exclude`, `only` or `x-internal`)");
-    };
+    let (resource, index) = found.with_context(|| format!("{at}: `{id}` is not in the SDK"))?;
     let op = serde_json::to_value(&resource.operations[index])?;
     let types = serde_json::to_value(&spec.api.types)?;
     ensure!(

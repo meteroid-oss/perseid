@@ -63,7 +63,7 @@ package {{ sdk.package_name }}
 {{ disc_field }} {{ tag_type }} `json:"{{ type.discriminator_field | go_tag }}"`
 {% for field in shared %}
 {% if field.description is defined %}{{ field.description | to_doc_comment(style="go") }}
-{% endif %}{{ go_export(field.name) }} {{ shared_type(field) }} {{ go_json_tag(field) }}
+{% endif %}{{ go_export(field.name) }} {{ shared_type(field) }} {{ go_json_tag(field, shared_type(field)) }}
 {% endfor %}
 {% for variant in known %}// {{ variant_field(variant) }} is set when {{ disc_field }} is {{ go_const(type.name, variant.name, type_names) }}.
 {{ variant_field(variant) }} *{{ go_ident(variant.schema_ref) }} `json:"-"`
@@ -120,7 +120,7 @@ func (u {{ type_name }}) Raw() json.RawMessage {
 // MarshalJSON implements json.Marshaler.
 func (u {{ type_name }}) MarshalJSON() ([]byte, error) {
 {% if shared %}	shared := struct {
-{% for field in shared %}		{{ go_export(field.name) }} {{ shared_type(field) }} {{ go_json_tag(field) }}
+{% for field in shared %}		{{ go_export(field.name) }} {{ shared_type(field) }} {{ go_json_tag(field, shared_type(field)) }}
 {% endfor %}	}{ {% for field in shared %}{% if not loop.first %}, {% endif %}{{ go_export(field.name) }}: u.{{ go_export(field.name) }}{% endfor %} }
 {% endif %}	switch u.{{ disc_field }} {
 {% for variant in known %}	case {{ go_const(type.name, variant.name, type_names) }}:
@@ -150,7 +150,7 @@ func (u {{ type_name }}) MarshalJSON() ([]byte, error) {
 func (u *{{ type_name }}) UnmarshalJSON(data []byte) error {
 	var tag struct {
 		{{ disc_field }} {{ tag_type }} `json:"{{ type.discriminator_field | go_tag }}"`
-{% for field in shared %}		{{ go_export(field.name) }} {{ shared_type(field) }} {{ go_json_tag(field) }}
+{% for field in shared %}		{{ go_export(field.name) }} {{ shared_type(field) }} {{ go_json_tag(field, shared_type(field)) }}
 {% endfor %}	}
 	if err := json.Unmarshal(data, &tag); err != nil {
 		return err
