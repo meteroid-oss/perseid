@@ -3,7 +3,7 @@ tests/fixtures/workflows/testing.yaml, for the workflow tests the SDKs generate.
 
 Prints its base URL on the first line of stdout, then serves until killed. Every request needs
 the `X-Api-Key: test-key` header. Every response has a `Request-Id`, a replayed export `Idempotent-Replayed: true`. Exports are done after their third read, or once completed
-through the test endpoint.
+through the test endpoint. Decimals must be sent as strings.
 """
 
 import json
@@ -84,6 +84,7 @@ class Handler(BaseHTTPRequestHandler):
                 "alias": body["alias"],
                 "currency": body["currency"],
                 "balance": 0,
+                "credit_limit": None,
                 "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             }
             if "tags" in body:
@@ -107,6 +108,30 @@ class Handler(BaseHTTPRequestHandler):
                 del CUSTOMERS[match[1]]
                 return self.reply(204)
             return self.reply(200, customer)
+        if match and method == "PATCH":
+            customer = CUSTOMERS.get(match[1])
+            if customer is None:
+                return self.reply(404, {"message": "no such customer"})
+            body = body or {}
+            if any(body.get(f) is not None and not isinstance(body[f], str) for f in ("name", "credit_limit")):
+                return self.reply(422, {"message": f"name and credit_limit are strings: {body}"})
+            customer.update({k: body[k] for k in ("name", "credit_limit") if k in body})
+            return self.reply(200, customer)
+        match = re.fullmatch(r"/customers/([^/]+)/credits", path)
+        if match and method == "POST":
+            customer = CUSTOMERS.get(match[1])
+            if customer is None:
+                return self.reply(404, {"message": "no such customer"})
+            customer["balance"] += (body or {}).get("amount", 0)
+            return self.reply(200, customer)
+        match = re.fullmatch(r"/customers/([^/]+)/charges", path)
+        if match and method == "POST":
+            if match[1] not in CUSTOMERS:
+                return self.reply(404, {"message": "no such customer"})
+            amount = (body or {}).get("amount")
+            if not isinstance(amount, str):
+                return self.reply(422, {"message": f"amount is a decimal string, not {amount!r}"})
+            return self.reply(201, {"id": next_id("ch"), "amount": amount, "status": "succeeded"})
         match = re.fullmatch(r"/customers/([^/]+)/exports", path)
         if match and method == "POST":
             if match[1] not in CUSTOMERS:
@@ -146,6 +171,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self.handle_any("DELETE")
+
+    def do_PATCH(self):
+        self.handle_any("PATCH")
 
 
 def main():

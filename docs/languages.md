@@ -32,7 +32,7 @@ See [features](features.md) for auth, pagination and encoding, and
 | Rust | Tokio | `Acme::builder()...build()?` | `Error` | `.items()` on `list()` | `.with_response()` |
 | TypeScript | Node.js 20+, Deno, Bun, browsers | `new Acme({ apiKey })` | `AcmeError` | `for await` on `list()` | `.withResponse()` |
 | Python | Python 3.10+ | `Acme(api_key=...)`, `AsyncAcme` | `AcmeError` | iterate `list()` | `client.with_raw_response` |
-| Go | Go 1.23+ | `acme.New(token, opts)` | `SDKError` | `ListAutoPaging(...)` | `WithResponseInto(&resp)` |
+| Go | Go 1.24+ | `acme.New(token, opts)` | `SDKError` | `ListAutoPaging(...)` | `WithResponseInto(&resp)` |
 | Java | Java 11+ | `new Acme(AcmeOptions...)` | `AcmeException` | iterate `list()` | `client.withRawResponse()` |
 | C# | .NET 8 | `new AcmeClient(token)` | `AcmeException` | `await foreach` on `ListAsync()` | `.WithRawResponse` |
 
@@ -606,7 +606,7 @@ ACME_LOG=debug python app.py
 go get github.com/acme/acme-go
 ```
 
-Go 1.23+. The module path is set by `module` under `[go]`, else derived from the repository.
+Go 1.24+. The module path is set by `module` under `[go]`, else derived from the repository.
 From version 2, it ends with the `/vN` Go requires: a `generate --pr` sized as a major release of
 a 1.x SDK moves it, and go.mod's `module` with it, to `/v2`, and later generations keep the suffix
 go.mod has.
@@ -720,6 +720,8 @@ case errors.As(err, &apiErr):
 - `allOf` parts are inlined into flat structs. Unknown properties are kept in `ExtraFields`.
 - Nullable optional PATCH fields are `*Nullable[T]`: `NewNullable(v)` sets one,
   `ExplicitNull[T]()` sends `null`. `IsNull()` is true only for an explicit null.
+- An optional slice or map is left out when nil, and sent when empty: a `[]` received encodes
+  as `[]`.
 - A union is a struct with one `Of...` field per variant, at most one set: `OfString *string`,
   `OfCustomer *Customer`, `OfEmpty bool` for `""`.
 - `New...From...` constructors build one. `Kind()` names the variant set, `As...()` returns it.

@@ -88,7 +88,8 @@ fn the_fixture_compiles() {
             "credentials",
             "customerLifecycle",
             "exportPolling",
-            "testEndpoint"
+            "testEndpoint",
+            "billing"
         ]
     );
 
@@ -164,6 +165,14 @@ fn the_fixture_compiles() {
         out["http_auth"],
         json!({ "in": "header", "name": "X-Api-Key", "prefix": "" })
     );
+
+    let billing = &workflows[4];
+    assert_eq!(
+        billing["summary"],
+        "Credit a customer through an operation the SDK leaves out, give it a decimal credit limit, then charge it."
+    );
+    let credit = &billing["steps"][1]["http"];
+    assert_eq!(credit["path"], "/customers/{customer_id}/credits");
 }
 
 #[test]
@@ -372,12 +381,15 @@ fn outputs_of_earlier_steps_are_checked() {
 }
 
 #[test]
-fn operations_left_out_of_the_sdk_are_named() {
-    let steps = "      - stepId: s\n        operationId: listCustomers";
-    let error = compiled_with(&[document(steps)], &["listCustomers"]).unwrap_err();
+fn operations_left_out_of_the_sdk_are_plain_http_calls() {
+    let steps = "      - stepId: s\n        operationId: listCustomers\n        parameters: [{ name: limit, in: query, value: 1 }]";
+    let out = compiled_with(&[document(steps)], &["listCustomers"]).unwrap();
+    let step = &out["workflows"][0]["steps"][0];
+    assert_eq!(step.get("sdk"), None);
     assert_eq!(
-        format!("{error:#}"),
-        "t.arazzo.yaml: workflow `flow`, step `s`: `listCustomers` is left out of the SDK (`exclude`, `only` or `x-internal`)"
+        step["http"],
+        json!({ "operation_id": "listCustomers", "method": "GET", "path": "/customers",
+            "path_args": [], "query": [{ "name": "limit", "value": 1 }], "headers": [], "body": null })
     );
 }
 

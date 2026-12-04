@@ -245,8 +245,9 @@ public class ArazzoWorkflowsTests
             var task = (Task)method.Invoke(target, values)!;
             await task;
             var response = (ApiResponse)task.GetType().GetProperty("Result")!.GetValue(task)!;
-            var data = response.GetType().GetProperty("Value")?.GetValue(response);
-            var body = data is null ? null : JsonSerializer.SerializeToNode(data, data.GetType(), Json);
+            var value = response.GetType().GetProperty("Value");
+            var data = value?.GetValue(response);
+            var body = data is null ? null : JsonSerializer.SerializeToNode(data, value!.PropertyType, Json);
             return new Result((int)response.StatusCode, body, HeadersOf(response.Headers, response.ContentHeaders));
         }
         catch (ApiException error)

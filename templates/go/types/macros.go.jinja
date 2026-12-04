@@ -339,9 +339,11 @@ func (u *{{ name }}) UnmarshalJSON(data []byte) error {
     {%- endif -%}
 {%- endmacro %}
 
-{#- `omitempty` only for optional fields: a required nullable one sends `null`. -#}
-{% macro go_json_tag(field) -%}
-    `json:"{{ field.name | go_tag }}{% if not field.required %},omitempty{% endif %}"`
+{#- Optional fields only are left out: a required nullable one sends `null`. A slice or map of
+    type `ty` is left out when nil, so that a `[]` or `{}` the server sent encodes again. -#}
+{% macro go_json_tag(field, ty="") -%}
+    {%- set ty = ty | trim -%}
+    `json:"{{ field.name | go_tag }}{% if not field.required %},{{ "omitzero" if ty is startingwith("[]") or ty is startingwith("map[") else "omitempty" }}{% endif %}"`
 {%- endmacro %}
 
 {#- Render a `// Deprecated:` marker, which is the convention Go tooling

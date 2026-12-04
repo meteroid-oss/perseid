@@ -35,7 +35,37 @@ components:
         currency: { $ref: "#/components/schemas/Currency" }
         balance: { type: integer, format: int64 }
         tags: { type: array, items: { type: string } }
+        credit_limit: { type: [string, "null"], format: decimal }
         created_at: { type: string, format: date-time }
+    CustomerPatch:
+      type: object
+      properties:
+        name: { type: string }
+        credit_limit: { type: [string, "null"], format: decimal }
+    Credit:
+      type: object
+      required: [amount]
+      properties:
+        amount: { type: integer, format: int64 }
+    ChargeCreate:
+      type: object
+      required: [amount]
+      properties:
+        amount: { type: string, format: decimal }
+    Charge:
+      type: object
+      required: [id, amount, status]
+      properties:
+        id: { type: string }
+        amount: { type: string, format: decimal }
+        status: { type: string, enum: [succeeded] }
+    ChargePending:
+      type: object
+      required: [id, status, retry_after]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [pending] }
+        retry_after: { type: integer }
     CustomerList:
       type: object
       required: [data, has_more]
@@ -119,12 +149,66 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Customer" }
         "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateCustomer
+      tags: [customers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomerPatch" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
     delete:
       operationId: deleteCustomer
       tags: [customers]
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
+  /customers/{customer_id}/credits:
+    post:
+      operationId: creditCustomer
+      x-internal: true
+      tags: [customers]
+      parameters:
+        - { name: customer_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credit" }
+      responses:
+        "200":
+          description: The customer, credited
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+  /customers/{customer_id}/charges:
+    post:
+      operationId: createCharge
+      tags: [charges]
+      parameters:
+        - { name: customer_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChargeCreate" }
+      responses:
+        "201":
+          description: Charged
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Charge" }
+        "202":
+          description: Pending, to retry later
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChargePending" }
   /customers/{customer_id}/exports:
     post:
       operationId: createExport

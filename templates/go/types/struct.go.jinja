@@ -45,7 +45,7 @@ package {{ sdk.package_name }}
 {% endif %}{% if field.type.is_datetime() %}// RFC 3339 timestamp.
 {% endif %}{% if field.deprecated %}{% if field.description is defined or field in defaulted or field.type.is_datetime() %}//
 {% endif %}{{ go_deprecated("field") }}
-{% endif %}{{ go_export(field.name) }} {{ field_type(field) }} {% if field in untagged %}`json:"-"`{% else %}{{ go_json_tag(field) }}{% endif %}
+{% endif %}{{ go_export(field.name) }} {{ field_type(field) }} {% if field in untagged %}`json:"-"`{% else %}{{ go_json_tag(field, field_type(field)) }}{% endif %}
 
 {% endfor %}{% if has_extra %}// {{ extra }} holds the properties beyond the declared ones (the schema's
 // additionalProperties), as decoded, and sends them along when encoding.
@@ -84,7 +84,7 @@ func (v {{ type_name }}) MarshalJSON() ([]byte, error) {
 		v.{{ go_export(field.name) }} = {{ value }}
 	}
 {% endif %}{% endfor %}{% if untagged %}	data, err := marshalWithFields(plain(v), []jsonField{
-{% for field in untagged %}		{Name: {{ field.name | tojson }}, Value: v.{{ go_export(field.name) }}{% if not field.required %}, Omit: {% if field_type(field) is startingwith("*") %}v.{{ go_export(field.name) }} == nil{% else %}len(v.{{ go_export(field.name) }}) == 0{% endif %}{% endif %}},
+{% for field in untagged %}		{Name: {{ field.name | tojson }}, Value: v.{{ go_export(field.name) }}{% if not field.required %}, Omit: {% if field_type(field) is startingwith("*") or field_type(field) is startingwith("[]") or field_type(field) is startingwith("map[") %}v.{{ go_export(field.name) }} == nil{% else %}len(v.{{ go_export(field.name) }}) == 0{% endif %}{% endif %}},
 {% endfor %}	})
 	if err != nil {
 		return nil, err

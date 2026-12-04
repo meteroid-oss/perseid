@@ -54,8 +54,9 @@ The hidden `perseid samples --out samples.json` writes the same samples, to insp
 ## Workflows
 
 `tests/fixtures/workflows.yaml` and the Arazzo files of `tests/fixtures/workflows/` exercise
-[workflows](workflows.md): SDK steps, a step of another source description, inputs, outputs,
-criteria and a polling retry. `tests/workflows/mock_server.py` serves them, with state.
+[workflows](workflows.md): SDK steps, a step of another source description or of an
+`x-internal` operation, inputs, outputs, criteria and a polling retry. Their bodies cover what
+broke on real servers: a PATCH of a nullable decimal, an empty list, a 2xx union. `tests/workflows/mock_server.py` serves them, with state.
 
 - The Rust core (parsing, what is rejected and why) is tested in `src/arazzo/tests.rs`.
 - CI generates the fixture with `workflows = [...]` and runs each SDK's workflow tests against

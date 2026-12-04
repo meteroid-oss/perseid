@@ -560,6 +560,7 @@ const CSHARP: &[&str] = &[
     "Math",
     "MaybeUnset",
     "MaybeUnsetConverter",
+    "MaybeUnsetDecimalConverter",
     "Memory",
     "MemoryStream",
     "Module",

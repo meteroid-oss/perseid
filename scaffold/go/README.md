@@ -11,7 +11,7 @@
 
 @@DESCRIPTION@@
 
-Requires Go 1.23 or later.
+Requires Go 1.24 or later.
 
 ```sh
 go get @@GO_MODULE@@

@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -123,9 +124,11 @@ public readonly struct MaybeUnset<T> : IEquatable<MaybeUnset<T>>
     public static bool operator !=(MaybeUnset<T> left, MaybeUnset<T> right) => !left.Equals(right);
 }
 
-internal sealed class MaybeUnsetConverter<T> : JsonConverter<MaybeUnset<T>>
+internal class MaybeUnsetConverter<T> : JsonConverter<MaybeUnset<T>>
 {
     public override bool HandleNull => true;
+
+    private protected virtual JsonSerializerOptions Inner(JsonSerializerOptions options) => options;
 
     public override MaybeUnset<T> Read(
         ref Utf8JsonReader reader,
@@ -134,7 +137,7 @@ internal sealed class MaybeUnsetConverter<T> : JsonConverter<MaybeUnset<T>>
     ) =>
         reader.TokenType == JsonTokenType.Null
             ? default(T)!
-            : JsonSerializer.Deserialize(ref reader, Json.TypeInfo<T>(options))!;
+            : JsonSerializer.Deserialize(ref reader, Json.TypeInfo<T>(Inner(options)))!;
 
     public override void Write(
         Utf8JsonWriter writer,
@@ -147,8 +150,28 @@ internal sealed class MaybeUnsetConverter<T> : JsonConverter<MaybeUnset<T>>
             writer.WriteNullValue();
             return;
         }
-        JsonSerializer.Serialize(writer, value.Value, Json.TypeInfo<T>(options));
+        JsonSerializer.Serialize(writer, value.Value, Json.TypeInfo<T>(Inner(options)));
     }
+}
+
+/// <summary>A <see cref="MaybeUnsetConverter{T}"/> of decimals, which travel as JSON strings:
+/// <c>[JsonNumberHandling]</c> only applies to numbers and their collections.</summary>
+internal sealed class MaybeUnsetDecimalConverter<T> : MaybeUnsetConverter<T>
+{
+    private static readonly ConditionalWeakTable<
+        JsonSerializerOptions,
+        JsonSerializerOptions
+    > StringNumbers = new();
+
+    private protected override JsonSerializerOptions Inner(JsonSerializerOptions options) =>
+        StringNumbers.GetValue(
+            options,
+            outer => new JsonSerializerOptions(outer)
+            {
+                NumberHandling =
+                    JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString,
+            }
+        );
 }
 
 /// <summary>Helpers for the generated converters, trimming and AOT safe.</summary>

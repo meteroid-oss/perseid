@@ -173,3 +173,47 @@ workflows:
         successCriteria:
           - condition: $response.body#/rows == $inputs.rows
           - condition: $response.body#/status == 'done'
+
+  - workflowId: billing
+    summary: |
+      Credit a customer through an operation the SDK leaves out,
+      give it a decimal credit limit, then charge it.
+    inputs:
+      type: object
+      properties:
+        suffix: { type: string }
+    steps:
+      - stepId: customer
+        operationId: createCustomer
+        requestBody:
+          payload: { name: Edsger, alias: "edsger-{$inputs.suffix}", currency: EUR, tags: [] }
+        successCriteria:
+          - condition: $response.body#/tags/length == 0
+        outputs:
+          id: $response.body#/id
+      - stepId: credit
+        operationId: creditCustomer
+        parameters:
+          - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+        requestBody:
+          payload: { amount: 500 }
+        successCriteria:
+          - condition: $response.body#/balance == 500
+      - stepId: limit
+        operationId: updateCustomer
+        parameters:
+          - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+        requestBody:
+          payload: { credit_limit: "120.5" }
+        successCriteria:
+          - condition: $response.body#/credit_limit > 120 && $response.body#/credit_limit < 121
+          - condition: $response.body#/name == 'Edsger'
+      - stepId: charge
+        operationId: createCharge
+        parameters:
+          - { name: customer_id, in: path, value: $steps.customer.outputs.id }
+        requestBody:
+          payload: { amount: "20.25" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == 'succeeded' && $response.body#/amount == 20.25
