@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.15.1](https://github.com/meteroid-oss/perseid/compare/v0.15.0...v0.15.1) (2026-12-04)
+
+
+### Features
+
+* **workflows:** steps call operations the SDK leaves out (`exclude`, `only`, `x-internal`) over plain HTTP, as those of other source descriptions ([2f7d8d5](https://github.com/meteroid-oss/perseid/commit/2f7d8d520ef6e9176c8d7f388097e90c4b9a3f9e))
+
+
+### Bug Fixes
+
+* **csharp:** a nullable decimal of a PATCH body encodes as a string through `MaybeUnsetDecimalConverter`, instead of `[JsonNumberHandling]`, which System.Text.Json rejects on `MaybeUnset<decimal?>` at the first call ([2f7d8d5](https://github.com/meteroid-oss/perseid/commit/2f7d8d520ef6e9176c8d7f388097e90c4b9a3f9e))
+* **csharp:** workflow steps encode a union response as its value, not as the variant record (`{"Value": ...}`) ([2f7d8d5](https://github.com/meteroid-oss/perseid/commit/2f7d8d520ef6e9176c8d7f388097e90c4b9a3f9e))
+* **go:** optional slices and maps are `omitzero`, so a `[]` or `{}` the server sent encodes again instead of being dropped. Go 1.24+ ([2f7d8d5](https://github.com/meteroid-oss/perseid/commit/2f7d8d520ef6e9176c8d7f388097e90c4b9a3f9e))
+* SDK bugs that broke workflows on a real server ([#132](https://github.com/meteroid-oss/perseid/issues/132)) ([2f7d8d5](https://github.com/meteroid-oss/perseid/commit/2f7d8d520ef6e9176c8d7f388097e90c4b9a3f9e))
+* **workflows:** a multi-line `summary`, or one ending in a newline, is one line in every test's doc comment ([2f7d8d5](https://github.com/meteroid-oss/perseid/commit/2f7d8d520ef6e9176c8d7f388097e90c4b9a3f9e))
+
 ## [0.15.0](https://github.com/meteroid-oss/perseid/compare/v0.14.3...v0.15.0) (2026-12-03)
 
 
