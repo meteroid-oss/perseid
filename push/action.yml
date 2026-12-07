@@ -16,6 +16,9 @@ inputs:
       Token that can write to `to`. Without it, the hosted perseid App's, when the job has
       `id-token: write` and the perseid.toml of `to` names this repository as its `source`
     default: ''
+  config:
+    description: The perseid.toml in `to`, relative to its root, when it holds several
+    default: ''
   private:
     description: Leave this repository's name out of what the SDKs repository records
     default: 'false'
@@ -50,6 +53,8 @@ runs:
         SPEC: ${{ inputs.spec }}
         TO: ${{ inputs.to }}
         PRIVATE: ${{ inputs.private }}
+        SDKS_CONFIG: ${{ inputs.config }}
         PERSEID_SDKS_TOKEN: ${{ inputs.token || steps.hosted.outputs.token }}
       run: |
-        "$RUNNER_TEMP/perseid/perseid" push-spec "$SPEC" --to "$TO" $([ "$PRIVATE" = true ] && echo --private)
+        "$RUNNER_TEMP/perseid/perseid" push-spec "$SPEC" --to "$TO" $([ "$PRIVATE" = true ] && echo --private) \
+          ${SDKS_CONFIG:+--sdks-config "$SDKS_CONFIG"}

@@ -244,6 +244,7 @@ Keys of one language:
 |---|---|---|
 | `[typescript]` | `exports` | Modules re-exported from the entry point |
 | `[typescript]` | `int64` | Type of int64 values: `"number"` (default, exact up to 2^53), `"bigint"` or `"string"` |
+| `[typescript]` | `runtime` | `"server"` (default) or `"browser"`: in a browser, no `User-Agent`, request-id or retry-count header, which a CORS preflight would have to allow, and a `tokenProvider` is called again with `{ rejected }` on a 401 |
 | `[typescript]` | `validate_responses` | `false` skips checking response bodies against their schema (`true` by default) |
 | `[go]` | `module` | Module path. `github.com/{repo}/{path}` by default |
 | `[csharp.context]` | `dependency_injection` | `true` adds an `IHttpClientFactory` integration |

@@ -744,6 +744,25 @@
       },
       "additionalProperties": false
     },
+    "Runtime": {
+      "description": "Where a TypeScript SDK runs.",
+      "oneOf": [
+        {
+          "description": "Node.js, Deno, Bun and edge runtimes, holding a secret credential.",
+          "type": "string",
+          "enum": [
+            "server"
+          ]
+        },
+        {
+          "description": "Browsers, calling a browser-facing API with a publishable or short-lived credential.",
+          "type": "string",
+          "enum": [
+            "browser"
+          ]
+        }
+      ]
+    },
     "Rust": {
       "type": "object",
       "properties": {
@@ -963,6 +982,14 @@
         "round_trips": {
           "description": "Also generates the round trips of every model, over the top-level setting.",
           "type": "boolean"
+        },
+        "runtime": {
+          "description": "Where the SDK runs: `server` (Node.js, Deno, Bun, edge; the default), or `browser`, which sends no header a browser refuses or that widens CORS preflights (`User-Agent`, the request id and retry count).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Runtime"
+            }
+          ]
         },
         "tests": {
           "description": "`false` leaves out the tests generated with this SDK, over the top-level setting.",

@@ -36,6 +36,7 @@ export type {{ sdk.client_name }}ErrorBody =
 export type {{ sdk.client_name }}ErrorBody = unknown;
 {% endif -%}
 export type { Middleware } from "./middleware.js";
+export type { TokenRequest } from "./auth.js";
 export { parseJson, stringifyJson } from "./json.js";
 export { expandableId } from "./unions.js";
 export { LIB_VERSION, type RequestOptions } from "./request.js";
@@ -105,9 +106,10 @@ export type {{ sdk.client_name }}Options = {
   {% if "bearer" in kinds -%}
   /**
    * Called before each request for a fresh bearer token, e.g. an OAuth2 access
-   * token. Takes precedence over `apiKey`.
+   * token; once more with `rejected` when the API answers `401` to it, to give a
+   * renewed one. Takes precedence over `apiKey`.
    */
-  tokenProvider?: (() => string | Promise<string>) | undefined;
+  tokenProvider?: ((request: import("./auth.js").TokenRequest) => string | Promise<string>) | undefined;
   {% endif -%}
   {% if oauth -%}
   /**

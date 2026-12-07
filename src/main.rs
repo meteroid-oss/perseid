@@ -220,6 +220,9 @@ enum Command {
         /// Leave this repository's name out of what the SDKs repository records.
         #[arg(long)]
         private: bool,
+        /// The perseid.toml in the SDKs repository, relative to its root, when it holds several.
+        #[arg(long = "sdks-config")]
+        sdks_config: Option<String>,
     },
     /// Check the GitHub setup without changing it: pending changes, last spec, pull requests, runs.
     Status,
@@ -359,8 +362,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             return perseid::github::connect(&cwd, connect, &apply.options());
         }
-        Command::PushSpec { spec, to, private } => {
-            let push = perseid::github::PushSpec { spec, to, private };
+        Command::PushSpec {
+            spec,
+            to,
+            private,
+            sdks_config,
+        } => {
+            let push = perseid::github::PushSpec {
+                spec,
+                to,
+                private,
+                config: sdks_config,
+            };
             return perseid::github::push_spec(&cwd, push);
         }
         Command::Status => return perseid::github::status(&config_path),
