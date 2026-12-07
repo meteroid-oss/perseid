@@ -31,11 +31,11 @@ pub const ENV_PREFIX: &str = "{{ sdk.env_prefix }}";
 /// The SDK's base URL without `--base-url`, `{{ sdk.env_prefix }}_BASE_URL` or a profile's: `base_url` of perseid.toml.
 pub const DEFAULT_BASE_URL: Option<&str> = {% if sdk.has_default_base_url %}Some({{ sdk.default_base_url | rust_str }}){% else %}None{% endif %};
 
-{% set default_format = (sdk.cli | default({})).default_format | default(none) -%}
+{% set default_format = (sdk.cli | default({})).default_format -%}
 {% set formats = {"json": "Json", "jsonl": "Jsonl", "yaml": "Yaml", "table": "Table"} -%}
 /// The format on a terminal without `--format` or `{{ sdk.env_prefix }}_FORMAT`: `default_format` of perseid.toml's
 /// `[context.cli]`, else `table`. Off a terminal output is JSON.
-{% if default_format is none -%}
+{% if default_format is undefined or default_format is none -%}
 pub const DEFAULT_FORMAT: Option<runtime::Format> = None;
 {% elif default_format in formats -%}
 pub const DEFAULT_FORMAT: Option<runtime::Format> = Some(runtime::Format::{{ formats[default_format] }});
