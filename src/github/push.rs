@@ -27,10 +27,17 @@ pub struct PushSpec {
     pub to: String,
     /// Leaves this repository's name out of `.perseid/source.json` and commit messages.
     pub private: bool,
+    /// The perseid.toml in the SDKs repository, when it holds several.
+    pub config: Option<String>,
 }
 
 pub fn push_spec(cwd: &Path, push: PushSpec) -> Result<ExitCode> {
-    let PushSpec { spec, to, private } = push;
+    let PushSpec {
+        spec,
+        to,
+        private,
+        config,
+    } = push;
     if let Some(skipped) = off_default_branch() {
         notice(&skipped);
         return Ok(ExitCode::SUCCESS);
@@ -46,7 +53,12 @@ pub fn push_spec(cwd: &Path, push: PushSpec) -> Result<ExitCode> {
     let target = sdks.to_string_lossy();
     run(git_remote(temp.path(), &auth).args(["clone", "--quiet", "--depth", "1", &url, &*target]))?;
 
-    let Some(config_path) = find_config(&sdks)? else {
+    let found = match config {
+        Some(path) if sdks.join(&path).exists() => Some(path),
+        Some(path) => bail!("{to} has no {path}"),
+        None => find_config(&sdks)?,
+    };
+    let Some(config_path) = found else {
         notice(&format!(
             "{to} has no {} yet: run `perseid init` there and commit it, then run this again",
             config::FILE
@@ -186,7 +198,11 @@ fn find_config(sdks: &Path) -> Result<Option<String>> {
     match found.as_slice() {
         [] => Ok(None),
         [one] => Ok(Some((*one).to_owned())),
-        many => bail!("several {}: {}", config::FILE, many.join(", ")),
+        many => bail!(
+            "several {}: {} (pick one with `--sdks-config`)",
+            config::FILE,
+            many.join(", ")
+        ),
     }
 }
 

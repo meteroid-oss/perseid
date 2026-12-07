@@ -367,6 +367,7 @@ pub struct Target {
     pub exports: Vec<String>,
     pub int64: Option<Int64>,
     pub validate_responses: Option<bool>,
+    pub runtime: Option<Runtime>,
 }
 
 /// A language table: the settings every SDK takes, then the language's own.
@@ -443,6 +444,10 @@ language!(TypeScript, "npm package name: the kebab-case `name` by default." {
     int64: Option<Int64>,
     /// `false` keeps response bodies as received, without checking them against their schema.
     validate_responses: Option<bool>,
+    /// Where the SDK runs: `server` (Node.js, Deno, Bun, edge; the default), or `browser`, which
+    /// sends no header a browser refuses or that widens CORS preflights (`User-Agent`, the
+    /// request id and retry count).
+    runtime: Option<Runtime>,
 });
 language!(Python, "Python package name: the snake_case `name` by default." {});
 language!(Go, "Go package name: the snake_case `name` by default." {
@@ -471,6 +476,17 @@ pub enum Int64 {
     Bigint,
     /// `string`.
     String,
+}
+
+/// Where a TypeScript SDK runs.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runtime {
+    /// Node.js, Deno, Bun and edge runtimes, holding a secret credential.
+    #[default]
+    Server,
+    /// Browsers, calling a browser-facing API with a publishable or short-lived credential.
+    Browser,
 }
 
 /// How a union decodes an object when several variants are objects that neither a
@@ -1039,6 +1055,7 @@ impl Config {
                 Int64::String => "string",
             },
             "validate_responses": target.validate_responses.unwrap_or(true),
+            "browser": target.runtime.unwrap_or_default() == Runtime::Browser,
             "version": version,
             "extra_exports": target.exports,
             "timeout": target.timeout.or(self.timeout).unwrap_or(60),
@@ -1656,6 +1673,11 @@ mod tests {
             "name = \"A\"\nsdks = [\"typescript\"]\n[typescript]\nvalidate_responses = false\n";
         assert_eq!(context(lenient, "typescript")["validate_responses"], false);
         assert!(load("name = \"A\"\nsdks = [\"go\"]\n[go]\nvalidate_responses = false\n").is_err());
+        assert_eq!(context(toml, "typescript")["browser"], false);
+        let browser =
+            "name = \"A\"\nsdks = [\"typescript\"]\n[typescript]\nruntime = \"browser\"\n";
+        assert_eq!(context(browser, "typescript")["browser"], true);
+        assert!(load("name = \"A\"\nsdks = [\"go\"]\n[go]\nruntime = \"browser\"\n").is_err());
         assert!(
             load("name = \"A\"\nsdks = [\"typescript\"]\n[typescript]\nint64 = \"long\"\n")
                 .is_err()

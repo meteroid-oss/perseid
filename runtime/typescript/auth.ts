@@ -41,8 +41,14 @@ export type OAuthGrant = {
 /** The answer of the token endpoint: `expiresIn` in seconds, undefined when it declares none. */
 export type OAuthToken = { accessToken: string; expiresIn: number | undefined };
 
-/** The access token a request used, so that a 401 can replace it. */
-export type OAuthUse = { name: string; token: string };
+/**
+ * The access token a request used, so that a 401 can replace it: fetched from the token
+ * endpoint, or given by `tokenProvider` (`provided`), which is then asked for a fresh one.
+ */
+export type OAuthUse = { name: string; token: string; provided?: boolean };
+
+/** What `tokenProvider` is told: the token the API just rejected (`401`), when it did. */
+export type TokenRequest = { rejected?: string };
 
 /** Tokens are renewed this long before they expire, or at half their life when it is shorter. */
 const EXPIRY_MARGIN_MS = 60_000;
@@ -102,8 +108,11 @@ export function basicAuthorization(clientId: string, clientSecret: string): stri
 export type Credentials = {
   /** Bearer token, also used as the API key of schemes missing from `apiKeys`. */
   token?: string | null | undefined;
-  /** Called before each request for a fresh bearer token, e.g. an OAuth2 access token. */
-  tokenProvider?: (() => string | Promise<string>) | undefined;
+  /**
+   * Called before each request for a fresh bearer token, e.g. an OAuth2 access token; once more
+   * with `rejected` when the API answers `401` to it, to give a renewed one.
+   */
+  tokenProvider?: ((request: TokenRequest) => string | Promise<string>) | undefined;
   basicAuth?: { username: string; password: string } | undefined;
   /** API keys by security scheme name. */
   apiKeys?: Record<string, string | undefined> | undefined;
@@ -151,7 +160,8 @@ export async function applyAuth(
   security: Security,
   credentials: Credentials,
   headers: Record<string, string>,
-  url: URL
+  url: URL,
+  rejected?: string
 ): Promise<OAuthUse | undefined> {
   const chosen = security.find(
     (names) => names.length > 0 && names.every((n) => configured(n, schemes, credentials))
@@ -165,7 +175,8 @@ export async function applyAuth(
     if (scheme.kind === "bearer") {
       let token: string | null | undefined;
       if (credentials.tokenProvider) {
-        token = await credentials.tokenProvider();
+        token = await credentials.tokenProvider(rejected === undefined ? {} : { rejected });
+        used = { name, token, provided: true };
       } else if (credentials.token) {
         token = credentials.token;
       } else if (scheme.tokenUrl !== undefined && credentials.oauth !== undefined) {

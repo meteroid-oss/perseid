@@ -447,6 +447,11 @@ It can also run by hand from the default branch or a tag. Its `meteroid-oss/pers
   `spec: acme/api@a1b2c3d`, or `spec: acme/api@v1.4.0 (a1b2c3d)` for a release or tag;
 - records the commit and tag in `.perseid/source.json`.
 
+An SDKs repository with several specs holds a `perseid.toml` per spec, each in its own folder:
+the step's `config` input (`--sdks-config`) names the one a spec goes to, such as
+`client/perseid.toml`, and the generating workflow runs with that folder as `working-directory`.
+Without it, the `perseid.toml` at the root, else the only one.
+
 It skips the push when:
 
 - the SDKs repository has no `perseid.toml` yet: run `perseid init` there, push, then run the
