@@ -97,13 +97,15 @@
 {% endfor -%}
 
 {% set summary = resource.path | join(" ") | replace("_", " ") -%}
-/** The {{ summary }} operations, reached through the client's `{{ resource.path | map("to_lower_camel_case") | join(".") }}`. */
+/**
+ * The {{ summary }} operations, reached through the client's `{{ resource.path | map("to_lower_camel_case") | join(".") }}`, or on their own
+ * from `create{{ sdk.client_name }}Context(options)`, which bundles no other API.
+ */
 export class {{ resource_type_name }} {
     {% for child in resource.children -%}
     private _{{ child.accessor | to_lower_camel_case }}?: {{ child.name | to_upper_camel_case }};
     {% endfor -%}
 
-    /** @internal */
     public constructor(private readonly requestCtx: {{ sdk.client_name }}RequestContext) {}
 
     {% set extension %}extensions/{{ resource.path | join(".") }}.ts{% endset -%}

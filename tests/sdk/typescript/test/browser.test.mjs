@@ -65,4 +65,11 @@ describe("browser runtime", async () => {
     assert.deepEqual(requests, [{}, { rejected: "old" }]);
     assert.deepEqual(calls.map((c) => c.headers.authorization), ["Bearer old", "Bearer new"]);
   });
+
+  it("reaches one resource from a context, without the client", async () => {
+    const { calls, fetch } = server([200]);
+    const cart = new sdk.Cart(sdk.createShopContext({ fetch, tokenProvider: () => "t1" }));
+    assert.equal((await cart.retrieve()).items, 2);
+    assert.equal(calls[0].headers.authorization, "Bearer t1");
+  });
 });
