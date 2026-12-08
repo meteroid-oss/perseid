@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.2](https://github.com/meteroid-oss/perseid/compare/v0.15.1...v0.15.2) (2026-12-08)
+
+
+### Features
+
+* **typescript:** browser runtime, tree-shakable resources, push-spec --sdks-config ([#135](https://github.com/meteroid-oss/perseid/issues/135)) ([571d14d](https://github.com/meteroid-oss/perseid/commit/571d14d9d502dcbc0639277b53b2b60e5e41277b))
+
+
+### Bug Fixes
+
+* **cli:** no DEFAULT_FORMAT without [context.cli] ([#134](https://github.com/meteroid-oss/perseid/issues/134)) ([d108a48](https://github.com/meteroid-oss/perseid/commit/d108a48e267d1cff8a2dbbde88a03fae41fcf0a1))
+
 ## [0.15.1](https://github.com/meteroid-oss/perseid/compare/v0.15.0...v0.15.1) (2026-12-04)
 
 
