@@ -33,8 +33,11 @@ The API reference is built from `api/openapi.json` and `api/docs-data.json` (wha
 
 The reference's URLs are Mintlify's, so a site moved from Mintlify keeps its links and search
 ranking: `/api-reference/<tag>/<summary>` for an operation (`<method>-<path>` without a summary)
-and `/api-reference/webhooks/<summary>` for a webhook. `import-mintlify` also writes
-`trailingSlash: "never"`, Mintlify's style.
+and for a webhook, `<tag>` being the operation's last tag. `import-mintlify` also writes
+`trailingSlash: "never"`, Mintlify's style, Mintlify's `redirects` as Astro's, and copies
+`snippets/`: React snippets render at build time through `@astrojs/react`, without JavaScript
+for the reader. perseid-docs writes Astro's redirects to `_redirects` too, Cloudflare's and
+Netlify's format, as 301s.
 
 Links follow Astro's `base` and `trailingSlash`, the reference's and the pages' alike, so a site
 can live under a path of another, such as `https://www.acme.com/docs`:
@@ -66,7 +69,11 @@ perseidDocs({
 });
 ```
 
-It lives at `/api-reference/<id>` unless `base` says otherwise.
+It lives at `/api-reference/<id>` unless `base` says otherwise. Mintlify files the operations of
+every OpenAPI tab in one folder: `operationsBase: "api-reference"` keeps their URLs there, and
+an operation whose URL the main reference already has goes under the reference's own `base`, as
+Mintlify gives that URL to the first tab. `import-mintlify` writes this for every OpenAPI tab
+after the first.
 
 Embedded, from a spec URL alone:
 

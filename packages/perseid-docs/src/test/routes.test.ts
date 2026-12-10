@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatHref, loadRoutes, markdownHref, markdownPages, mintlifySlug, operationHref, groupHref, sidebar, staticPaths, webhookHref } from "../astro/routes.js";
 import rehypeBaseLinks from "../astro/base-links.js";
+import { routePaths, siteRoutes, type SiteReference } from "../astro/routes.js";
+import { redirectsFile } from "../astro/index.js";
 
 test("a sub-resource keeps its root's URL and nests in the sidebar", () => {
   const op = (slug: string, title: string) => ({ id: slug, slug, title, method: "get", path: "/", auth: [], params: [], responses: [], sdk: {}, samples: {} });
@@ -130,4 +132,43 @@ test("root-relative links of pages take the base, once", () => {
   assert.equal(img!.properties!.src, "/docs/public/x.png");
   assert.equal(img!.properties!.srcSet, "/docs/a.png 1x, /docs/b.png 2x");
   assert.equal(card!.attributes![0]!.value, "/docs/customers");
+});
+
+test("a legacy reference shares Mintlify's folder; what the first takes goes under its own base", () => {
+  const dir = mkdtempSync(join(tmpdir(), "shared-"));
+  const ok = { "200": { description: "ok" } };
+  const write = (name: string, paths: object, webhooks: object) => {
+    writeFileSync(join(dir, name), JSON.stringify({ openapi: "3.1.0", info: { title: "Acme", version: "1" }, paths, webhooks }));
+    return { spec: join(dir, name) };
+  };
+  const v2 = write("v2.json", {
+    "/v2/coupons": { get: { operationId: "list", summary: "List coupons", tags: ["Coupons"], responses: ok } },
+  }, { "coupon.created": { post: { summary: "coupon.created webhook", tags: ["webhook-events"], responses: ok } } });
+  const v1 = write("v1.json", {
+    "/v1/coupons": { get: { operationId: "list", summary: "List coupons", tags: ["Coupons"], responses: ok } },
+    "/v1/coupons/{id}": { get: { operationId: "get", summary: "Get coupon", tags: ["Coupons"], responses: ok } },
+  }, { "coupon.created": { post: { summary: "coupon.created webhook", tags: ["webhooks"], responses: ok } } });
+  const format = { base: "/", trailingSlash: "never" as const };
+  const main: SiteReference = { id: "", label: "API", source: v2, base: "api-reference" };
+  const claimed = routePaths([main], format, "api-reference").map((p) => (p.params.slug ? `api-reference/${p.params.slug}` : "api-reference"));
+  const legacy: SiteReference = { id: "v1", label: "v1", source: v1, base: "api-reference/v1", operationsBase: "api-reference", claimed };
+  const r1 = siteRoutes(legacy, format);
+  assert.deepEqual([...r1.opPaths.values()].sort(), ["api-reference/coupons/get-coupon", "api-reference/v1/coupons/list-coupons"]);
+  assert.deepEqual([...siteRoutes(main, format).webhookPaths.values()], ["api-reference/webhook-events/couponcreated-webhook"]);
+  assert.deepEqual([...r1.webhookPaths.values()], ["api-reference/webhooks/couponcreated-webhook"]);
+  const outer = routePaths([main, legacy], format, "api-reference").map((p) => `${p.props.ref}:${p.params.slug ?? ""}`);
+  assert.ok(outer.includes("v1:coupons/get-coupon"));
+  assert.ok(outer.includes(":coupons/list-coupons"));
+  assert.ok(!outer.some((p) => p.includes("v1/")));
+  const inner = routePaths([main, legacy], format, "api-reference/v1").map((p) => `${p.props.ref}:${p.params.slug ?? ""}`);
+  assert.ok(inner.includes("v1:coupons/list-coupons"));
+  assert.ok(inner.includes("v1:"));
+});
+
+test("Astro's redirects become 301s of _redirects, under the base", () => {
+  assert.equal(
+    redirectsFile("/docs", { "/home": "/", "/old": { status: 302, destination: "/new" }, "/blog/[...slug]": "/x", "/out": "https://acme.com" }),
+    "/docs/home /docs/ 301\n/docs/old /docs/new 302\n/docs/out https://acme.com 301\n",
+  );
+  assert.equal(redirectsFile("/", {}), undefined);
 });

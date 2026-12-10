@@ -186,6 +186,8 @@ function specWebhooks(spec: Obj, models: Record<string, Schema>): Webhook[] {
     const op = item[method] as Obj;
     const webhook: Webhook = { name, slug: `webhook-${kebab(name)}`, method };
     if (typeof op.summary === "string" && op.summary) webhook.summary = op.summary;
+    const tag = lastTag(op);
+    if (tag) webhook.tag = tag;
     const description = [op.description, op.summary].find((d) => typeof d === "string" && d && d !== `${name} webhook`);
     if (typeof description === "string") webhook.description = description;
     const body = requestBody(spec, op, models);
@@ -277,6 +279,8 @@ function operation(
     samples: {},
   };
   if (typeof op.summary === "string" && op.summary) out.summary = op.summary;
+  const tag = lastTag(op);
+  if (tag) out.tag = tag;
   if (typeof op.description === "string" && op.description !== op.summary) out.description = op.description;
   if (op.deprecated === true) out.deprecated = true;
 
@@ -367,6 +371,11 @@ function curl(
 
 function firstLine(text: unknown): string | undefined {
   return typeof text === "string" && text.trim() ? text.trim().split("\n")[0] : undefined;
+}
+
+function lastTag(op: Obj): string | undefined {
+  const tags = Array.isArray(op.tags) ? op.tags.filter((t): t is string => typeof t === "string" && t !== "") : [];
+  return tags.at(-1);
 }
 
 export function humanize(id: string): string {

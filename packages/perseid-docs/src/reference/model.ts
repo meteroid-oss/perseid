@@ -22,6 +22,8 @@ export interface Webhook {
   /** URL fragment, unique in the reference. */
   slug: string;
   summary?: string;
+  /** The spec's last tag of the webhook, which names Mintlify's folder for it. */
+  tag?: string;
   description?: string;
   method: string;
   /** The payload. */
@@ -71,6 +73,8 @@ export interface Operation {
   slug: string;
   title: string;
   summary?: string;
+  /** The spec's last tag of the operation, which names Mintlify's folder for it. */
+  tag?: string;
   description?: string;
   method: string;
   path: string;

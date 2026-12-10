@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +8,7 @@ import type { StarlightUserConfig } from "@astrojs/starlight/types";
 import starlightSidebarTopics from "starlight-sidebar-topics";
 import type { AstroIntegration } from "astro";
 import { registerBaseLinks } from "./base-links.js";
-import { formatHref, loadRoutes, sidebar as referenceSidebar, type ReferenceSource, type SiteReference, type UrlFormat } from "./routes.js";
+import { formatHref, pages, routeBases, sidebar as referenceSidebar, siteRoutes, type ReferenceSource, type SiteReference, type UrlFormat } from "./routes.js";
 
 type Sidebar = NonNullable<StarlightUserConfig["sidebar"]>;
 
@@ -33,6 +34,10 @@ export interface ReferenceOptions {
   api?: string | { spec: string; data?: string };
   /** URL prefix: `api-reference/<id>` by default. */
   base?: string;
+  /** The folder of its operation and webhook pages, when another reference's: Mintlify files
+   * every OpenAPI tab's operations under `api-reference`. Where the URL of one of them is
+   * already another reference's, it goes under `base`, as Mintlify gives that URL to the first. */
+  operationsBase?: string;
   /** A superseded version: a banner on each page links to the main reference. `true` writes the
    * banner, a string is its HTML. */
   legacy?: boolean | string;
@@ -131,7 +136,15 @@ function siteReferences(root: string, options: PerseidDocsOptions, format: UrlFo
     const label = r.label ?? `API Reference (${r.id})`;
     const current = source ? ` <a href="${formatHref(main, format)}">Read the current API reference</a>.` : "";
     const banner = typeof r.legacy === "string" ? r.legacy : r.legacy ? `${escapeHtml(label)} documents a legacy version of the API.${current}` : undefined;
-    out.push({ id: r.id, label, source: extra, base: trim(r.base ?? `${main}/${r.id}`), ...(banner ? { banner } : {}) });
+    const claimed = out.flatMap((earlier) => pages(siteRoutes(earlier, format)).map((p) => p.path));
+    out.push({
+      id: r.id,
+      label,
+      source: extra,
+      base: trim(r.base ?? `${main}/${r.id}`),
+      ...(r.operationsBase ? { operationsBase: trim(r.operationsBase), claimed } : {}),
+      ...(banner ? { banner } : {}),
+    });
   }
   const bases = new Set(out.map((r) => r.base));
   if (bases.size !== out.length) throw new Error("perseid-docs: give each reference its own `base`");
@@ -140,7 +153,22 @@ function siteReferences(root: string, options: PerseidDocsOptions, format: UrlFo
 
 const topicId = (id: string) => (id ? `perseid-reference-${id}` : "perseid-reference");
 
+/** Astro's `redirects` as Cloudflare's and Netlify's `_redirects`: 301s at the edge, where Astro
+ * writes pages that redirect once loaded. */
+export function redirectsFile(base: string, redirects: Record<string, string | { status?: number; destination: string }>): string | undefined {
+  const prefix = base.replace(/\/+$/, "");
+  const lines = Object.entries(redirects)
+    .filter(([from]) => !/[[*:]/.test(from))
+    .map(([from, to]) => {
+      const { destination, status } = typeof to === "string" ? { destination: to, status: 301 } : { status: 301, ...to };
+      const target = /^https?:\/\//.test(destination) ? destination : `${prefix}${destination}`;
+      return `${prefix}${from} ${target} ${status}`;
+    });
+  return lines.length ? `${lines.join("\n")}\n` : undefined;
+}
+
 export default function perseidDocs(options: PerseidDocsOptions): AstroIntegration {
+  let redirects: string | undefined;
   return {
     name: "perseid-docs",
     hooks: {
@@ -151,7 +179,7 @@ export default function perseidDocs(options: PerseidDocsOptions): AstroIntegrati
         if (!registerBaseLinks((config.markdown as unknown as { processor?: Parameters<typeof registerBaseLinks>[0] }).processor, config.base)) {
           logger.warn(`the Markdown processor isn't Sätteri or unified: links in pages won't take the base ${config.base}`);
         }
-        const sidebars = new Map(references.map((r) => [r.id, referenceSidebar(loadRoutes(r.source, r.base, format)) as Sidebar]));
+        const sidebars = new Map(references.map((r) => [r.id, referenceSidebar(siteRoutes(r, format)) as Sidebar]));
         const plugins = [...(options.starlight?.plugins ?? [])];
         let sidebar: Sidebar | undefined = options.sidebar;
         if (options.topics?.length) {
@@ -247,9 +275,15 @@ export default function perseidDocs(options: PerseidDocsOptions): AstroIntegrati
         });
         injectRoute({ pattern: "/[...slug].md", entrypoint: here("../../astro/routes/markdown.ts"), prerender: true });
         injectRoute({ pattern: "/llms.txt", entrypoint: here("../../astro/routes/llms.ts"), prerender: true });
-        for (const r of references) {
-          injectRoute({ pattern: `/${r.base}/[...slug]`, entrypoint: here("../../astro/ReferencePage.astro"), prerender: true });
+        for (const base of routeBases(references)) {
+          injectRoute({ pattern: `/${base}/[...slug]`, entrypoint: here("../../astro/ReferencePage.astro"), prerender: true });
         }
+      },
+      "astro:config:done": ({ config }) => {
+        redirects = redirectsFile(config.base, config.redirects);
+      },
+      "astro:build:done": async ({ dir }) => {
+        if (redirects) await writeFile(new URL("_redirects", dir), redirects);
       },
     },
   };

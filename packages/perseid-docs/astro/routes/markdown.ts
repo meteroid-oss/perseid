@@ -1,7 +1,7 @@
 import type { APIRoute, GetStaticPaths } from "astro";
 import { getCollection } from "astro:content";
 import config from "virtual:perseid-docs/config";
-import { loadRoutes, markdownPages } from "perseid-docs/routes";
+import { markdownPages, siteRoutes } from "perseid-docs/routes";
 
 /** Every page as Markdown, at its URL plus `.md`: what "Copy page" copies and agents read. */
 export const getStaticPaths: GetStaticPaths = async () => {
@@ -11,7 +11,7 @@ export const getStaticPaths: GetStaticPaths = async () => {
     props: { text: guide(entry.data.title, entry.data.description, entry.body ?? "") },
   }));
   for (const r of config.references) {
-    for (const page of markdownPages(loadRoutes(r.source, r.base, config.format))) {
+    for (const page of markdownPages(siteRoutes(r, config.format))) {
       pages.push({ params: { slug: page.path }, props: { text: page.text } });
     }
   }
