@@ -161,7 +161,7 @@ export function redirectsFile(base: string, redirects: Record<string, string | {
     .filter(([from]) => !/[[*:]/.test(from))
     .map(([from, to]) => {
       const { destination, status } = typeof to === "string" ? { destination: to, status: 301 } : { status: 301, ...to };
-      const target = /^https?:\/\//.test(destination) ? destination : `${prefix}${destination}`;
+      const target = /^https?:\/\//.test(destination) ? destination : destination === "/" ? prefix || "/" : `${prefix}${destination}`;
       return `${prefix}${from} ${target} ${status}`;
     });
   return lines.length ? `${lines.join("\n")}\n` : undefined;
