@@ -45,6 +45,8 @@ export interface ReferenceRoutes {
   opPaths: Map<string, string>;
   /** Path of each webhook under the site's base, by event name. */
   webhookPaths: Map<string, string>;
+  /** Whether each model has a page; without, types are expanded where they are used. */
+  models: boolean;
 }
 
 /** Where a reference's operation and webhook pages go when not under its own base. */
@@ -55,6 +57,9 @@ export interface RouteOptions {
   /** Paths a reference listed earlier has: an operation that would take one goes under the
    * reference's own base instead, as Mintlify gives such a URL to the first tab. */
   claimed?: string[];
+  /** `false`: no page per model, nor their index. Operations show each type's fields inline,
+   * at every depth, as Scalar and Stripe do. */
+  models?: boolean;
 }
 
 export type Route =
@@ -114,7 +119,7 @@ export function loadRoutes(
   format: UrlFormat = DEFAULT_FORMAT,
   options: RouteOptions = {},
 ): ReferenceRoutes {
-  const key = JSON.stringify([source, base, format, options.operationsBase, options.claimed?.length]);
+  const key = JSON.stringify([source, base, format, options.operationsBase, options.claimed?.length, options.models]);
   const hit = cache.get(key);
   if (hit) return hit;
   const reference = readReference(source);
@@ -160,7 +165,7 @@ export function loadRoutes(
     const name = mintlifySlug(webhook.summary) || mintlifySlug(webhook.name) || webhook.slug;
     webhookPaths.set(webhook.name, place((webhook.tag !== undefined ? mintlifySlug(webhook.tag) : undefined) || "webhooks", name));
   }
-  const routes = { reference, base: own, format, groupSlugs, opPaths, webhookPaths };
+  const routes = { reference, base: own, format, groupSlugs, opPaths, webhookPaths, models: options.models !== false };
   cache.set(key, routes);
   return routes;
 }
@@ -202,6 +207,7 @@ export function pages(r: ReferenceRoutes): { path: string; route: Route }[] {
   const webhooks = r.reference.webhooks ?? [];
   if (webhooks.length) out.push({ path: `${r.base}/webhooks`, route: { kind: "webhooks" } });
   for (const w of webhooks) out.push({ path: webhookPath(r, w), route: { kind: "webhook", webhook: w.name } });
+  if (!r.models) return out;
   if (Object.keys(r.reference.models).length) out.push({ path: `${r.base}/models`, route: { kind: "models" } });
   for (const name of Object.keys(r.reference.models)) {
     out.push({ path: `${r.base}/models/${name}`, route: { kind: "model", model: name } });
@@ -255,7 +261,7 @@ export function sidebar(r: ReferenceRoutes): object[] {
           ],
         }]
       : []),
-    ...(Object.keys(r.reference.models).length ? [{ label: "Models", link: `/${r.base}/models` }] : []),
+    ...(r.models && Object.keys(r.reference.models).length ? [{ label: "Models", link: `/${r.base}/models` }] : []),
   ];
 }
 
@@ -289,7 +295,7 @@ export async function renderRoute(r: ReferenceRoutes, route: Route, paths: Asset
   highlighter ??= shikiHighlighter();
   const options: RenderOptions = {
     highlight: await highlighter,
-    modelHref: (name) => modelHref(r, name),
+    modelHref: r.models ? (name) => modelHref(r, name) : null,
     operationHref: (op, group) => operationHref(r, op, group),
     groupHref: (group) => groupHref(r, group),
     webhookHref: (webhook) => webhookHref(r, webhook),
@@ -416,6 +422,7 @@ export function markdownPages(r: ReferenceRoutes): MarkdownPage[] {
   const models = Object.values(reference.models)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((m) => ({ name: m.name, text: modelMarkdown({ ...m, schema: flatten(m.schema, reference.models) }) }));
+  if (!r.models) return pages;
   if (models.length) {
     pages.push({ path: `${r.base}/models`, title: "Models", text: ["# Models", ...models.map((m) => m.text)].join("\n\n") });
   }
@@ -461,7 +468,31 @@ function operationMarkdown(r: ReferenceRoutes, op: Operation): string {
     .filter((l) => op.samples[l.id])
     .map((l) => `### ${l.label}\n\n${op.sdk[l.id]?.signature ? `\`${op.sdk[l.id]!.signature!.replace(/\s*\n\s*/g, " ")}\`\n\n` : ""}\`\`\`${l.grammar}\n${op.samples[l.id]}\n\`\`\``);
   if (samples.length) out.push(`## Examples\n\n${samples.join("\n\n")}`);
+  // Without model pages, the twin carries the types the operation names.
+  if (!r.models) {
+    const used = modelsUsed([...op.params.map((p) => p.schema), ...(op.body ? [op.body.schema] : []), ...op.responses.flatMap((x) => (x.schema ? [x.schema] : []))], reference.models);
+    if (used.length) {
+      out.push(`## Types\n\n${used.map((name) => modelMarkdown({ ...reference.models[name]!, schema: flatten(reference.models[name]!.schema, reference.models) })).join("\n\n")}`);
+    }
+  }
   return `${out.join("\n\n")}\n`;
+}
+
+/** The models `schemas` refer to, and the ones those refer to, in order of first use. */
+function modelsUsed(schemas: import("../reference/index.js").Schema[], models: Record<string, import("../reference/index.js").Model>): string[] {
+  const out: string[] = [];
+  const visit = (s: import("../reference/index.js").Schema | boolean | undefined) => {
+    if (!s || typeof s === "boolean") return;
+    if (s.ref) {
+      if (out.includes(s.ref) || !models[s.ref]) return;
+      out.push(s.ref);
+      visit(models[s.ref]!.schema);
+      return;
+    }
+    for (const child of [s.items, s.additionalProperties, ...Object.values(s.properties ?? {}), ...(s.oneOf ?? []), ...(s.anyOf ?? []), ...(s.allOf ?? [])]) visit(child);
+  };
+  schemas.forEach(visit);
+  return out;
 }
 
 function mdType(s: import("../reference/index.js").Schema): string {

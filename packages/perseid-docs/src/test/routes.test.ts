@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatHref, loadRoutes, markdownHref, markdownPages, mintlifySlug, operationHref, groupHref, sidebar, staticPaths, webhookHref } from "../astro/routes.js";
 import rehypeBaseLinks from "../astro/base-links.js";
-import { routePaths, siteRoutes, type SiteReference } from "../astro/routes.js";
+import { pages, renderRoute, routePaths, siteRoutes, type SiteReference } from "../astro/routes.js";
+import { fileURLToPath } from "node:url";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
 import { redirectsFile } from "../astro/index.js";
 
 test("a sub-resource keeps its root's URL and nests in the sidebar", () => {
@@ -171,4 +174,26 @@ test("Astro's redirects become 301s of _redirects, under the base", () => {
     "/docs/home /docs 301\n/docs/old /docs/new 302\n/docs/out https://acme.com 301\n",
   );
   assert.equal(redirectsFile("/", {}), undefined);
+});
+
+test("without model pages, types expand where they are used and the Markdown carries them", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "nomodels-"));
+  const node = (next?: string) => ({ type: "object", properties: { name: { type: "string" }, ...(next ? { next: { $ref: `#/components/schemas/${next}` } } : {}) } });
+  const spec = {
+    openapi: "3.1.0",
+    info: { title: "Acme", version: "1" },
+    paths: { "/a": { get: { operationId: "get_a", summary: "Get A", tags: ["A"], responses: { "200": { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/A" } } } } } } } },
+    components: { schemas: { A: node("B"), B: node("C"), C: node("D"), D: node("E"), E: node("A") } },
+  };
+  writeFileSync(join(dir, "openapi.json"), JSON.stringify(spec));
+  const r = loadRoutes({ spec: join(dir, "openapi.json") }, "api-reference", undefined, { models: false });
+  assert.ok(!pages(r).some((p) => p.path.includes("/models")));
+  assert.ok(!JSON.stringify(sidebar(r)).includes("Models"));
+  const op = pages(r).find((p) => p.route.kind === "operation")!;
+  const { html } = await renderRoute(r, op.route, { css: join(here, "../../styles/reference.css"), script: join(here, "../reference/client.js") });
+  assert.ok(!html.includes("pr-type-ref") && !html.includes("pr-see"));
+  assert.ok(html.includes('<span class="pr-type-name">E</span>'));
+  const twin = markdownPages(r).find((p) => p.path === op.path)!;
+  assert.match(twin.text, /## Types\n\n## A[\s\S]*## E/);
+  assert.ok(!markdownPages(r).some((p) => p.path.includes("/models")));
 });

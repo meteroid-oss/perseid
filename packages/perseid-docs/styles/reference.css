@@ -314,6 +314,7 @@ i.pr-required { font-style: normal; margin-left: 2px; background: none; }
   color: var(--pr-text); text-decoration: underline; text-decoration-thickness: 1px;
   text-decoration-color: color-mix(in srgb, var(--pr-text) 45%, transparent); text-underline-offset: 3px;
 }
+.pr-type-name { color: var(--pr-text); }
 .pr-type-ref::after { content: " ↗"; font-size: 0.85em; color: var(--pr-text-3); }
 .pr-type-ref:hover { text-decoration-color: currentColor; }
 .pr-type-ref:hover::after { color: var(--pr-text); }

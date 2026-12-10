@@ -55,6 +55,9 @@ export interface PerseidDocsOptions {
   referenceBase?: string;
   /** More API references, such as the legacy version of the API. */
   references?: ReferenceOptions[];
+  /** `false`: no page per model in any reference. Operations show each type's fields inline, at
+   * every depth, as Scalar and Stripe do, and their Markdown lists the types they use. */
+  models?: boolean;
   /** The sidebar of the guides, the reference's appended as its own group. */
   sidebar?: Sidebar;
   /** Sections with a sidebar each, switched at the top of the sidebar, as Mintlify's tabs. */
@@ -128,7 +131,8 @@ function siteReferences(root: string, options: PerseidDocsOptions, format: UrlFo
   const main = trim(options.referenceBase ?? "api-reference");
   const out: SiteReference[] = [];
   const source = referenceSource(root, options, true);
-  if (source) out.push({ id: "", label: "API Reference", source, base: main });
+  const models = options.models === false ? { models: false } : {};
+  if (source) out.push({ id: "", label: "API Reference", source, base: main, ...models });
   for (const r of options.references ?? []) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(r.id)) throw new Error(`perseid-docs: name references in lowercase letters, digits and dashes, not "${r.id}"`);
     const extra = referenceSource(root, r, false);
@@ -144,6 +148,7 @@ function siteReferences(root: string, options: PerseidDocsOptions, format: UrlFo
       base: trim(r.base ?? `${main}/${r.id}`),
       ...(r.operationsBase ? { operationsBase: trim(r.operationsBase), claimed } : {}),
       ...(banner ? { banner } : {}),
+      ...models,
     });
   }
   const bases = new Set(out.map((r) => r.base));
