@@ -168,7 +168,7 @@ test("a legacy reference shares Mintlify's folder; what the first takes goes und
 test("Astro's redirects become 301s of _redirects, under the base", () => {
   assert.equal(
     redirectsFile("/docs", { "/home": "/", "/old": { status: 302, destination: "/new" }, "/blog/[...slug]": "/x", "/out": "https://acme.com" }),
-    "/docs/home /docs/ 301\n/docs/old /docs/new 302\n/docs/out https://acme.com 301\n",
+    "/docs/home /docs 301\n/docs/old /docs/new 302\n/docs/out https://acme.com 301\n",
   );
   assert.equal(redirectsFile("/", {}), undefined);
 });
