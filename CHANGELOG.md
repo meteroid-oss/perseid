@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.15.3](https://github.com/meteroid-oss/perseid/compare/v0.15.2...v0.15.3) (2026-12-10)
+
+
+### Features
+
+* **mcp:** --concurrency, the scripts run at once ([#137](https://github.com/meteroid-oss/perseid/issues/137)) ([7a12c5a](https://github.com/meteroid-oss/perseid/commit/7a12c5a186ca74ee0aeecac74e22beebc21e0c6c))
+* **perseid-docs:** `models: false`, types inline instead of a page per model ([#140](https://github.com/meteroid-oss/perseid/issues/140)) ([89bf925](https://github.com/meteroid-oss/perseid/commit/89bf9253c394ed5534bb64a2e5c5eaa346aaac7b))
+* **perseid-docs:** v1 and v2 references in one folder, its redirects and snippets ([#138](https://github.com/meteroid-oss/perseid/issues/138)) ([68ddb6b](https://github.com/meteroid-oss/perseid/commit/68ddb6b2107da3647f6ba56396dd2e021cbca680))
+
 ## [0.15.2](https://github.com/meteroid-oss/perseid/compare/v0.15.1...v0.15.2) (2026-12-08)
 
 
