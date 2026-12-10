@@ -60,6 +60,8 @@ Options:
   --memory MB         a script's memory limit (default ${DEFAULT_LIMITS.memoryMb})
   --max-calls N       API calls a script may make (default ${DEFAULT_LIMITS.calls})
   --max-chars N       results longer than this fail (default ${DEFAULT_MAX_CHARS})
+  --concurrency N     scripts run at once, the others waiting their turn (default: MCP_CONCURRENCY,
+                      else per CPU: 2 with deno, 1 with quickjs, 4 with remote)
 `;
 
 export interface NodeOptions {
@@ -99,6 +101,7 @@ export async function main(api: Api, argv: string[], node: NodeOptions = {}): Pr
       memory: { type: "string" },
       "max-calls": { type: "string" },
       "max-chars": { type: "string" },
+      concurrency: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", short: "V", default: false },
     },
@@ -112,8 +115,10 @@ export async function main(api: Api, argv: string[], node: NodeOptions = {}): Pr
     return value;
   };
   const env = (name: string) => process.env[`${api.envPrefix}_${name}`] || undefined;
+  const concurrencyText = values.concurrency ?? (process.env.MCP_CONCURRENCY || undefined);
+  const concurrency = concurrencyText === undefined ? undefined : number("concurrency", concurrencyText, 1);
   const options: Options = {
-    sandbox: node.sandbox ?? (await sandbox(values.sandbox ?? process.env.MCP_SANDBOX)),
+    sandbox: node.sandbox ?? (await sandbox(values.sandbox ?? process.env.MCP_SANDBOX, concurrency)),
     sources: node.sources ?? packageSources(api.corpus.package),
     baseURL: values["base-url"] ?? env("BASE_URL"),
     readOnly: values["read-only"],
@@ -168,19 +173,22 @@ export async function main(api: Api, argv: string[], node: NodeOptions = {}): Pr
   });
 }
 
-/** The sandbox named on the command line, running as many scripts at once as there are CPUs
- * (Deno: twice that, its processes mostly waiting on calls). */
-async function sandbox(name: string | undefined): Promise<Sandbox> {
+/** The sandbox named on the command line, running `concurrency` scripts at once, else as many as
+ * there are CPUs (Deno: twice that, its processes mostly waiting on calls). */
+async function sandbox(name: string | undefined, concurrency: number | undefined): Promise<Sandbox> {
   switch (name ?? "deno") {
     case "deno":
-      return limitConcurrency(denoSandbox(), availableParallelism() * 2);
+      return limitConcurrency(denoSandbox(), concurrency ?? availableParallelism() * 2);
     case "quickjs":
-      return (await import("./sandbox/threads.js")).quickjsThreadsSandbox();
+      return (await import("./sandbox/threads.js")).quickjsThreadsSandbox({ threads: concurrency });
     case "remote": {
       const url = process.env.MCP_RUNNER_URL;
       const token = process.env.MCP_RUNNER_TOKEN;
       if (!url || !token) throw new Error("--sandbox remote needs MCP_RUNNER_URL and MCP_RUNNER_TOKEN");
-      return limitConcurrency((await import("./sandbox/remote.js")).remoteSandbox({ url, token }), availableParallelism() * 4);
+      return limitConcurrency(
+        (await import("./sandbox/remote.js")).remoteSandbox({ url, token }),
+        concurrency ?? availableParallelism() * 4,
+      );
     }
     default:
       throw new Error(`--sandbox: expected deno, quickjs or remote, got ${name}`);

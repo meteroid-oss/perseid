@@ -30,7 +30,8 @@ runs them.
 | `remoteSandbox` (`perseid-mcp/node`) | Node | another container, `perseid-mcp runner`, holding no key | one HTTP exchange |
 
 All enforce the same limits: time (30 s), memory (256 MB), API calls (100), logs (64 KB),
-messages (2 MB), and run a bounded number of scripts at once (`limitConcurrency`). They pass the
+messages (2 MB), and run a bounded number of scripts at once (`limitConcurrency`;
+`--concurrency` or `MCP_CONCURRENCY` on the command line). They pass the
 same tests (`src/test/sandbox.test.ts`). `--sandbox deno|quickjs|remote` picks one on the
 command line; Deno is the default.
 
