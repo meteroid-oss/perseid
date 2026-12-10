@@ -1,16 +1,16 @@
 ---
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import config from "virtual:perseid-docs/config";
-import { loadRoutes, referenceOf, renderRoute, staticPaths, type Route } from "perseid-docs/routes";
+import { renderRoute, routeBase, routePaths, siteRoutes, type Route, type SiteReference } from "perseid-docs/routes";
 
 export function getStaticPaths({ routePattern }: { routePattern: string }) {
-  const r = referenceOf(config.references, routePattern);
-  return staticPaths(loadRoutes(r.source, r.base, config.format));
+  const references = config.references as SiteReference[];
+  return routePaths(references, config.format, routeBase(routePattern, references));
 }
 
-const reference = referenceOf(config.references, Astro.routePattern);
-const { route } = Astro.props as { route: Route };
-const page = await renderRoute(loadRoutes(reference.source, reference.base, config.format), route, config.assets);
+const { route, ref } = Astro.props as { route: Route; ref: string };
+const reference = (config.references as SiteReference[]).find((r) => r.id === ref)!;
+const page = await renderRoute(siteRoutes(reference, config.format), route, config.assets);
 const PRE_PAINT = `try{var l=localStorage.getItem("pr-lang");if(l)document.documentElement.dataset.prLang=l}catch(e){}`;
 const accent = config.accent ? `:root{--pr-accent:${config.accent}}` : "";
 ---

@@ -3,7 +3,10 @@ import { test } from "node:test";
 import { wrap } from "../build/wrap.js";
 import { toSchema, type Obj } from "../build/spec.js";
 import { assemble } from "../build/reference.js";
-import { convertPage } from "../mintlify/import.js";
+import { convertPage, importMintlify } from "../mintlify/import.js";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 test("wrap hugs a lone object argument", () => {
   assert.equal(
@@ -46,6 +49,38 @@ test("convertPage keeps the sidebar of a frame page, not of a custom one", () =>
   assert.match(frame, /tableOfContents: false/);
   assert.match(frame, /<div class="pd-frame-page" \/>/);
   assert.match(convertPage("---\ntitle: Land\nmode: custom\n---\nx\n", []), /template: splash/);
+});
+
+test("import-mintlify keeps every OpenAPI tab, the redirects and the snippets", async () => {
+  const from = mkdtempSync(join(tmpdir(), "mint-"));
+  const to = mkdtempSync(join(tmpdir(), "site-"));
+  const spec = (v: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "Acme", version: v }, paths: {} });
+  writeFileSync(join(from, "v2.json"), spec("2"));
+  writeFileSync(join(from, "v1.json"), spec("1"));
+  mkdirSync(join(from, "snippets"));
+  writeFileSync(join(from, "snippets", "badge.jsx"), "export const Badge = () => <span>new</span>;\n");
+  writeFileSync(join(from, "home.mdx"), '---\ntitle: Home\n---\nimport { Badge } from "/snippets/badge.jsx";\n\n<Badge />\n');
+  writeFileSync(join(from, "CONTRIBUTING.md"), "# Contributing\n");
+  writeFileSync(
+    join(from, "docs.json"),
+    JSON.stringify({
+      name: "Acme",
+      navigation: { tabs: [{ tab: "Docs", pages: ["home"] }, { tab: "API", openapi: "v2.json" }, { tab: "API v1 (legacy)", openapi: "v1.json" }] },
+      redirects: [{ source: "/old", destination: "/home" }, { source: "/blog/:slug*", destination: "/" }],
+    }),
+  );
+  const result = await importMintlify(from, to);
+  const config = readFileSync(join(to, "astro.config.mjs"), "utf8");
+  assert.equal(result.pages, 1);
+  assert.deepEqual(result.references, [{ id: "v1", openapi: "v1.json" }]);
+  assert.match(config, /id: "v1", label: "API v1 \(legacy\)", api: "api-v1", operationsBase: "api-reference", legacy: true/);
+  assert.match(config, /items: "reference:v1"/);
+  assert.match(config, /"\/old": "\/"/);
+  assert.match(config, /react\(\)/);
+  assert.ok(existsSync(join(to, "api-v1", "openapi.json")));
+  assert.ok(existsSync(join(to, "snippets", "badge.jsx")));
+  assert.ok(result.warnings.some((w) => w.includes("/blog/:slug*")));
+  assert.match(readFileSync(join(to, "package.json"), "utf8"), /"@astrojs\/react"/);
 });
 
 test("convertPage reads a bare string frontmatter as the title", () => {

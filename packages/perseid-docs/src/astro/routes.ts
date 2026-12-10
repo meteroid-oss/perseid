@@ -39,12 +39,22 @@ export interface ReferenceRoutes {
   /** URL prefix of the reference, under the site's base: `api-reference`. */
   base: string;
   format: UrlFormat;
-  /** Route slug of each group, by group id. */
+  /** Route slug of each group under the base, by group id. */
   groupSlugs: Map<string, string>;
-  /** Route path of each operation under the base, by operation slug. */
-  opSlugs: Map<string, string>;
-  /** Route path of each webhook under the base, by event name. */
-  webhookSlugs: Map<string, string>;
+  /** Path of each operation under the site's base, by operation slug. */
+  opPaths: Map<string, string>;
+  /** Path of each webhook under the site's base, by event name. */
+  webhookPaths: Map<string, string>;
+}
+
+/** Where a reference's operation and webhook pages go when not under its own base. */
+export interface RouteOptions {
+  /** The folder of its operations and webhooks, such as another reference's base: Mintlify files
+   * the operations of every OpenAPI tab under `api-reference`. */
+  operationsBase?: string;
+  /** Paths a reference listed earlier has: an operation that would take one goes under the
+   * reference's own base instead, as Mintlify gives such a URL to the first tab. */
+  claimed?: string[];
 }
 
 export type Route =
@@ -95,55 +105,73 @@ export function readReference(source: ReferenceSource): Reference {
       );
 }
 
-/** Routes are Mintlify's, so links to a Mintlify reference keep working: `/<base>/<tag>/<summary>`
- * for an operation, `<method>-<path>` without a summary, `/<base>/webhooks/<summary>` for a
- * webhook. */
-export function loadRoutes(source: ReferenceSource, base: string, format: UrlFormat = DEFAULT_FORMAT): ReferenceRoutes {
-  const key = `${JSON.stringify(source)}\0${base}\0${JSON.stringify(format)}`;
+/** Routes are Mintlify's, so links to a Mintlify reference keep working:
+ * `/<base>/<tag>/<summary>` for an operation (`<method>-<path>` without a summary), and
+ * `/<base>/<tag>/<summary>` for a webhook, numbered within the reference as Mintlify does. */
+export function loadRoutes(
+  source: ReferenceSource,
+  base: string,
+  format: UrlFormat = DEFAULT_FORMAT,
+  options: RouteOptions = {},
+): ReferenceRoutes {
+  const key = JSON.stringify([source, base, format, options.operationsBase, options.claimed?.length]);
   const hit = cache.get(key);
   if (hit) return hit;
   const reference = readReference(source);
+  const own = trimSlashes(base);
+  const ops = trimSlashes(options.operationsBase ?? own);
+  const claimed = new Set(options.claimed ?? []);
   const groupSlugs = new Map<string, string>();
-  const opSlugs = new Map<string, string>();
-  const webhookSlugs = new Map<string, string>();
-  const taken = new Set<string>(["models", "webhooks"]);
+  const opPaths = new Map<string, string>();
+  const webhookPaths = new Map<string, string>();
+  const taken = new Set<string>([`${own}/models`, `${own}/webhooks`]);
   const claim = (path: string, first: number) => {
     let slug = path;
-    for (let i = first; taken.has(slug); i++) slug = `${path}-${i}`;
+    for (let i = first; taken.has(slug) || claimed.has(slug); i++) slug = `${path}-${i}`;
     taken.add(slug);
     return slug;
+  };
+  // Mintlify numbers within one spec: what an earlier reference holds moves under this one's base.
+  const place = (folder: string, name: string) => {
+    let path = `${ops}/${folder ? `${folder}/` : ""}${name}`;
+    for (let i = 1; taken.has(path); i++) path = `${ops}/${folder ? `${folder}/` : ""}${name}-${i}`;
+    taken.add(path);
+    return claimed.has(path) && ops !== own ? claim(`${own}/${path.slice(ops.length + 1)}`, 1) : claimed.has(path) ? claim(path, 1) : path;
   };
   const byId = new Map(reference.groups.map((g) => [g.id, g]));
   const root = (g: Group): Group => (g.parent && byId.has(g.parent) ? root(byId.get(g.parent)!) : g);
   const roots = reference.groups.filter((g) => root(g) === g);
-  for (const group of roots) groupSlugs.set(group.id, claim(mintlifySlug(group.title) || group.id, 2));
+  for (const group of roots) groupSlugs.set(group.id, claim(`${own}/${mintlifySlug(group.title) || group.id}`, 2).slice(own.length + 1));
   // A docs model written before summaries were kept names operations by title.
   const summaries = reference.groups.some((g) => g.operations.some((op) => op.summary !== undefined));
-  // A sub-resource's operations live under its root's URL, the tag Mintlify filed them under.
   for (const group of reference.groups) {
-    const folder = groupSlugs.get(root(group).id)!;
+    // A sub-resource's operations live under its root's URL, unless their tag names another.
+    const fallback = groupSlugs.get(root(group).id)!;
     for (const op of group.operations) {
       const summary = summaries ? op.summary : op.title;
       const name = mintlifySlug(summary) || `${op.method.toLowerCase()}-${mintlifySlug(op.path)}`;
-      opSlugs.set(op.slug, claim(`${folder}/${name}`, 1));
+      opPaths.set(op.slug, place(op.tag !== undefined ? mintlifySlug(op.tag) ?? "" : fallback, name));
     }
   }
   for (const group of reference.groups.filter((g) => root(g) !== g)) {
-    groupSlugs.set(group.id, claim(`${groupSlugs.get(root(group).id)}/${kebab(group.title) || group.id}`, 2));
+    groupSlugs.set(group.id, claim(`${own}/${groupSlugs.get(root(group).id)}/${kebab(group.title) || group.id}`, 2).slice(own.length + 1));
   }
   for (const webhook of reference.webhooks ?? []) {
-    webhookSlugs.set(webhook.name, claim(`webhooks/${mintlifySlug(webhook.summary) || mintlifySlug(webhook.name)}`, 1));
+    const name = mintlifySlug(webhook.summary) || mintlifySlug(webhook.name) || webhook.slug;
+    webhookPaths.set(webhook.name, place((webhook.tag !== undefined ? mintlifySlug(webhook.tag) : undefined) || "webhooks", name));
   }
-  const routes = { reference, base: base.replace(/^\/|\/$/g, ""), format, groupSlugs, opSlugs, webhookSlugs };
+  const routes = { reference, base: own, format, groupSlugs, opPaths, webhookPaths };
   cache.set(key, routes);
   return routes;
 }
 
+const trimSlashes = (path: string) => path.replace(/^\/+|\/+$/g, "");
+
 /** Paths under the site's base, without slashes around them. */
 export const introPath = (r: ReferenceRoutes) => r.base;
 export const groupPath = (r: ReferenceRoutes, group: Group) => `${r.base}/${r.groupSlugs.get(group.id)}`;
-export const operationPath = (r: ReferenceRoutes, op: Operation) => `${r.base}/${r.opSlugs.get(op.slug)}`;
-export const webhookPath = (r: ReferenceRoutes, webhook: Webhook) => `${r.base}/${r.webhookSlugs.get(webhook.name)}`;
+export const operationPath = (r: ReferenceRoutes, op: Operation) => r.opPaths.get(op.slug)!;
+export const webhookPath = (r: ReferenceRoutes, webhook: Webhook) => r.webhookPaths.get(webhook.name)!;
 export const modelPath = (r: ReferenceRoutes, name: string) => `${r.base}/models/${encodeURIComponent(name)}`;
 
 export function groupHref(r: ReferenceRoutes, group: Group): string {
@@ -162,32 +190,30 @@ export function modelHref(r: ReferenceRoutes, name: string): string {
   return formatHref(modelPath(r, name), r.format);
 }
 
-export function staticPaths(r: ReferenceRoutes): { params: { slug: string | undefined }; props: { route: Route } }[] {
-  const out: { params: { slug: string | undefined }; props: { route: Route } }[] = [
-    { params: { slug: undefined }, props: { route: { kind: "intro" } } },
-  ];
+/** Every page of the reference, by its path under the site's base. */
+export function pages(r: ReferenceRoutes): { path: string; route: Route }[] {
+  const out: { path: string; route: Route }[] = [{ path: r.base, route: { kind: "intro" } }];
   for (const group of r.reference.groups) {
-    const g = r.groupSlugs.get(group.id)!;
-    out.push({ params: { slug: g }, props: { route: { kind: "group", group: group.id } } });
+    out.push({ path: groupPath(r, group), route: { kind: "group", group: group.id } });
     for (const op of group.operations) {
-      out.push({
-        params: { slug: r.opSlugs.get(op.slug)! },
-        props: { route: { kind: "operation", group: group.id, op: op.slug } },
-      });
+      out.push({ path: operationPath(r, op), route: { kind: "operation", group: group.id, op: op.slug } });
     }
   }
   const webhooks = r.reference.webhooks ?? [];
-  if (webhooks.length) out.push({ params: { slug: "webhooks" }, props: { route: { kind: "webhooks" } } });
-  for (const w of webhooks) {
-    out.push({ params: { slug: r.webhookSlugs.get(w.name)! }, props: { route: { kind: "webhook", webhook: w.name } } });
-  }
-  if (Object.keys(r.reference.models).length) {
-    out.push({ params: { slug: "models" }, props: { route: { kind: "models" } } });
-  }
+  if (webhooks.length) out.push({ path: `${r.base}/webhooks`, route: { kind: "webhooks" } });
+  for (const w of webhooks) out.push({ path: webhookPath(r, w), route: { kind: "webhook", webhook: w.name } });
+  if (Object.keys(r.reference.models).length) out.push({ path: `${r.base}/models`, route: { kind: "models" } });
   for (const name of Object.keys(r.reference.models)) {
-    out.push({ params: { slug: `models/${name}` }, props: { route: { kind: "model", model: name } } });
+    out.push({ path: `${r.base}/models/${name}`, route: { kind: "model", model: name } });
   }
   return out;
+}
+
+/** The pages of a reference under `base` alone, as Astro's `getStaticPaths` wants them. */
+export function staticPaths(r: ReferenceRoutes): { params: { slug: string | undefined }; props: { route: Route } }[] {
+  return pages(r)
+    .filter((p) => p.path === r.base || p.path.startsWith(`${r.base}/`))
+    .map((p) => ({ params: { slug: p.path.slice(r.base.length + 1) || undefined }, props: { route: p.route } }));
 }
 
 const METHOD_VARIANT: Record<string, string> = {
@@ -453,7 +479,7 @@ function oneLine(text: string): string {
 }
 
 /** A reference of the site, as the integration resolved it. */
-export interface SiteReference {
+export interface SiteReference extends RouteOptions {
   /** `""` for the main reference. */
   id: string;
   label: string;
@@ -463,9 +489,27 @@ export interface SiteReference {
   banner?: string;
 }
 
-/** The reference a route pattern serves: each is injected as `/<base>/[...slug]`. */
-export function referenceOf(references: SiteReference[], pattern: string): SiteReference {
-  const found = references.find((r) => pattern.endsWith(`/${r.base}/[...slug]`));
-  if (!found) throw new Error(`perseid-docs: no reference serves ${pattern}`);
-  return found;
+export const siteRoutes = (r: SiteReference, format: UrlFormat) => loadRoutes(r.source, r.base, format, r);
+
+/** The URL prefixes the references' pages live under: one injected route each. */
+export function routeBases(references: SiteReference[]): string[] {
+  return [...new Set(references.flatMap((r) => [r.base, ...(r.operationsBase ? [trimSlashes(r.operationsBase)] : [])]))];
 }
+
+/** The pages the route `/<base>/[...slug]` serves, of every reference: each page goes to the
+ * longest prefix holding it, `api-reference/v1` before `api-reference`. */
+export function routePaths(references: SiteReference[], format: UrlFormat, base: string) {
+  const bases = routeBases(references).sort((a, b) => b.length - a.length);
+  const owner = (path: string) => bases.find((b) => path === b || path.startsWith(`${b}/`));
+  return references.flatMap((r) =>
+    pages(siteRoutes(r, format))
+      .filter((p) => owner(p.path) === base)
+      .map((p) => ({ params: { slug: p.path.slice(base.length + 1) || undefined }, props: { route: p.route, ref: r.id } })),
+  );
+}
+
+/** The prefix of a route pattern the integration injected: `/<base>/[...slug]`. */
+export const routeBase = (pattern: string, references: SiteReference[]) =>
+  routeBases(references)
+    .sort((a, b) => b.length - a.length)
+    .find((b) => pattern.endsWith(`/${b}/[...slug]`)) ?? "";

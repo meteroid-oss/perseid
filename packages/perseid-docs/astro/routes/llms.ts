@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { getCollection } from "astro:content";
 import config from "virtual:perseid-docs/config";
-import { loadRoutes, markdownHref, markdownPages } from "perseid-docs/routes";
+import { markdownHref, markdownPages, siteRoutes } from "perseid-docs/routes";
 
 /** llms.txt: every page with its Markdown URL and description, the convention agents look for. */
 export const GET: APIRoute = async ({ site }) => {
@@ -13,7 +13,7 @@ export const GET: APIRoute = async ({ site }) => {
   }
   for (const r of config.references) {
     lines.push("", `## ${r.label}`, "");
-    for (const page of markdownPages(loadRoutes(r.source, r.base, config.format))) {
+    for (const page of markdownPages(siteRoutes(r, config.format))) {
       lines.push(`- [${page.title}](${origin}${markdownHref(page.path, config.format)})${page.description ? `: ${page.description}` : ""}`);
     }
   }
