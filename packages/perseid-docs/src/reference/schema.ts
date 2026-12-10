@@ -3,15 +3,23 @@ import type { Model, Reference, Schema } from "./model.js";
 
 const IGNORE = " data-pagefind-ignore";
 
-/** Child attributes rendered inline down to this depth; deeper ones link to their model. */
+/** Child attributes rendered inline down to this depth; deeper ones link to their model, if the
+ * reference has model pages. */
 const MAX_DEPTH = 3;
 
 export interface SchemaContext {
   ref: Reference;
   /** Languages that name properties, for the per-language spans. */
   languages: string[];
-  /** URL of a model's section. */
-  modelHref: (name: string) => string;
+  /** URL of a model's section; `null` without model pages: types are named and expanded inline. */
+  modelHref: ((name: string) => string) | null;
+}
+
+/** A model's name in a type, linking to its section when there is one. */
+export function typeRef(name: string, ctx: Pick<SchemaContext, "modelHref">): string {
+  return ctx.modelHref
+    ? `<a class="pr-type-ref" href="${esc(ctx.modelHref(name))}">${esc(name)}</a>`
+    : `<span class="pr-type-name">${esc(name)}</span>`;
 }
 
 /** `allOf` merged into one object schema, references followed. */
@@ -39,9 +47,7 @@ function single(type: Schema["type"]): string | undefined {
 
 /** `string`, `integer <int64>`, `Customer`, `array of Customer`. */
 export function typeLabel(schema: Schema, ctx: SchemaContext): string {
-  if (schema.ref) {
-    return `<a class="pr-type-ref" href="${esc(ctx.modelHref(schema.ref))}">${esc(schema.ref)}</a>`;
-  }
+  if (schema.ref) return typeRef(schema.ref, ctx);
   const type = single(schema.type);
   if (type === "array" && schema.items) return `array of ${typeLabel(schema.items, ctx)}`;
   const variants = schema.oneOf ?? schema.anyOf;
@@ -99,7 +105,7 @@ function children(schema: Schema, ctx: SchemaContext, depth: number, seen: strin
     return `<div class="pr-children pr-union"><div class="pr-union-title">One of${disc}</div>${items}</div>`;
   }
   if (target.ref && seen.includes(target.ref)) return "";
-  if (depth >= MAX_DEPTH && target.ref) {
+  if (ctx.modelHref && depth >= MAX_DEPTH && target.ref) {
     return `<a class="pr-see" href="${esc(ctx.modelHref(target.ref))}">See ${esc(target.ref)}</a>`;
   }
   const body = properties(target, ctx, depth + 1, seen);

@@ -1,11 +1,12 @@
 import { attrs, esc, md, plain, type Highlighter } from "./html.js";
 import type { Group, Language, Model, Operation, Param, Reference, Response, Schema, Webhook } from "./model.js";
-import { flatten, names, properties, row, type SchemaContext } from "./schema.js";
+import { flatten, names, properties, row, typeRef, type SchemaContext } from "./schema.js";
 
 export interface RenderOptions {
   highlight?: Highlighter;
-  /** URL of a model's section: `#model-<name>` on the same page by default. */
-  modelHref?: (name: string) => string;
+  /** URL of a model's section: `#model-<name>` on the same page by default; `null` without model
+   * pages, types then named and expanded inline. */
+  modelHref?: ((name: string) => string) | null;
   /** URL of an operation: `#<slug>` by default. */
   operationHref?: (op: Operation, group: Group) => string;
   /** URL of a group: `#<id>` by default. */
@@ -29,7 +30,7 @@ function context(ref: Reference, options: RenderOptions): Ctx {
     languages: sdkLanguages.map((l) => l.id),
     sdkLanguages,
     highlight: options.highlight ?? plain,
-    modelHref: options.modelHref ?? ((name) => `#model-${modelId(name)}`),
+    modelHref: options.modelHref === undefined ? (name) => `#model-${modelId(name)}` : options.modelHref,
     operationHref: options.operationHref ?? ((op) => `#${op.slug}`),
     groupHref: options.groupHref ?? ((group) => `#${group.id}`),
     webhookHref: options.webhookHref ?? ((webhook) => `#${webhook.slug}`),
@@ -93,9 +94,9 @@ function responseSummary(r: Response, ctx: Ctx): string {
   const ok = r.status.startsWith("2");
   const body = schema ? properties(schema, ctx) : "";
   const type = schema?.ref
-    ? `<a class="pr-type-ref" href="${esc(ctx.modelHref(schema.ref))}">${esc(schema.ref)}</a>`
+    ? typeRef(schema.ref, ctx)
     : schema?.type === "array" && schema.items?.ref
-      ? `array of <a class="pr-type-ref" href="${esc(ctx.modelHref(schema.items.ref))}">${esc(schema.items.ref)}</a>`
+      ? `array of ${typeRef(schema.items.ref, ctx)}`
       : "";
   const head = `<span class="pr-status pr-status-${esc(r.status[0])}">${esc(r.status)}</span><span class="pr-response-desc">${esc(r.description ?? "")}</span>${type ? `<span class="pr-type">${type}</span>` : ""}`;
   return body
@@ -346,7 +347,7 @@ export function renderModelIndex(ref: Reference, options: RenderOptions = {}): s
       .map((l, i) => `<code data-l="${l.id}"${i ? IGNORE : ""}>${esc(model.sdk[l.id]?.name ?? model.name)}</code>`)
       .join("");
     const summary = model.description?.split(/\n\n|(?<=\.)\s/)[0];
-    return `<a class="pr-model-link" href="${esc(ctx.modelHref(model.name))}"><span class="pr-model-name">${sdkNames}<code data-l="curl">${esc(model.name)}</code><span class="pr-model-shape">${esc(shape(flatten(model.schema, ref.models)))}</span></span>${summary ? `<span class="pr-model-summary">${esc(summary.replace(/[`*_]/g, ""))}</span>` : ""}</a>`;
+    return `<a class="pr-model-link" href="${esc(ctx.modelHref?.(model.name) ?? `#model-${modelId(model.name)}`)}"><span class="pr-model-name">${sdkNames}<code data-l="curl">${esc(model.name)}</code><span class="pr-model-shape">${esc(shape(flatten(model.schema, ref.models)))}</span></span>${summary ? `<span class="pr-model-summary">${esc(summary.replace(/[`*_]/g, ""))}</span>` : ""}</a>`;
   };
   return `<section class="pr-model-index" id="models">
 <h1 class="pr-title">Models</h1>

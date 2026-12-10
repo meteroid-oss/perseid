@@ -51,6 +51,13 @@ export default defineConfig({
 });
 ```
 
+## Types
+
+Each model gets a page, which the types of signatures and fields link to. With `models: false`,
+it doesn't: operations show each type's fields where they use it, expanded at any depth, as
+Scalar and Stripe do, and each operation's Markdown lists the types it uses. A spec with
+hundreds of schemas then builds a page per operation and none per schema.
+
 ## A legacy version of the API
 
 `references` adds API references beside the main one, each from its own folder or docs model. A
