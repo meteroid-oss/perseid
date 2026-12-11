@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.15.4](https://github.com/meteroid-oss/perseid/compare/v0.15.3...v0.15.4) (2026-12-11)
+
+
+### Features
+
+* **docs:** SDK samples take their values from the request body's example in the spec ([#142](https://github.com/meteroid-oss/perseid/issues/142)) ([10c137b](https://github.com/meteroid-oss/perseid/commit/10c137b8c4eab5c42494f9c6b2df1e122b010b7c))
+* **perseid-docs:** a lighter sidebar and column, a cleaner API introduction and operation pages, cURL first ([#141](https://github.com/meteroid-oss/perseid/issues/141)) ([30cd0dc](https://github.com/meteroid-oss/perseid/commit/30cd0dce72e56c96b46f020a1a5fab0b9ad04aa7))
+* **perseid-docs:** llms-full.txt, every page in one file, and an intro for both llms files ([#145](https://github.com/meteroid-oss/perseid/issues/145)) ([415d49a](https://github.com/meteroid-oss/perseid/commit/415d49a9768a043a3b4d648133fe540e465aaa3c))
+
+
+### Bug Fixes
+
+* **ci:** name OpenAI's `model` schema apart from `Model` in the real-world specs ([#144](https://github.com/meteroid-oss/perseid/issues/144)) ([b03f494](https://github.com/meteroid-oss/perseid/commit/b03f494967a9d87264a869b1f6429db1c523702b))
+
 ## [0.15.3](https://github.com/meteroid-oss/perseid/compare/v0.15.2...v0.15.3) (2026-12-10)
 
 
