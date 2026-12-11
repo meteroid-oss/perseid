@@ -225,7 +225,7 @@ i.pr-required { font-style: normal; margin-left: 2px; background: none; }
 
 /* Sections: intro, groups, operations, models. */
 .pr-intro, .pr-op, .pr-model, .pr-group-head {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: 56px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 430px); gap: 56px;
   max-width: 1280px; padding: 0 48px;
 }
 .pr-intro { padding-top: 56px; padding-bottom: 56px; border-bottom: 1px solid var(--pr-border); }
@@ -287,8 +287,9 @@ i.pr-required { font-style: normal; margin-left: 2px; background: none; }
 .pr-desc > :last-child { margin-bottom: 0; }
 .pr-desc p { margin: 0 0 10px; }
 .pr-desc code, .pr-prop-desc code, .pr-facts code {
-  font-size: 12px; padding: 1.5px 6px; border-radius: 6px;
+  font-size: 12px; padding: 1px 5px; border-radius: 5px;
   background: var(--pr-fill); color: var(--pr-text);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 .pr-desc a, .pr-prop-desc a { color: var(--pr-text); text-decoration: underline; text-decoration-color: var(--pr-border-strong); text-underline-offset: 3px; }
 
@@ -399,9 +400,12 @@ i.pr-required { font-style: normal; margin-left: 2px; background: none; }
 .pr-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--pr-text); }
 .pr-code {
   margin: 0; padding: 14px 16px; overflow: auto; max-height: 560px;
-  font-size: 12.5px; line-height: 1.75; background: transparent; color: var(--pr-text);
-  scrollbar-width: thin; tab-size: 4;
+  font-size: 12px; line-height: 1.75; background: transparent; color: var(--pr-text);
+  scrollbar-width: thin; scrollbar-color: transparent transparent; tab-size: 4;
 }
+.pr-root pre.pr-code { font-size: 12px; }
+.pr-code:hover { scrollbar-color: color-mix(in srgb, var(--pr-text) 22%, transparent) transparent; }
+.pr-op-desc { font-size: 16px; line-height: 1.65; color: var(--pr-text-2); margin-bottom: 20px; }
 .pr-code code { font-size: inherit; }
 .pr-card-body > [data-l] + [data-l] .pr-code, .pr-card-body .pr-code + .pr-code { border-top: 1px solid var(--pr-border); }
 .pr-send {
@@ -422,7 +426,21 @@ i.pr-required { font-style: normal; margin-left: 2px; background: none; }
 .pr-server code { font-size: 13px; padding: 10px 14px; display: block; border: 1px solid var(--pr-border); border-radius: 12px; background: var(--pr-bg-soft); }
 .pr-auth { display: flex; gap: 12px; align-items: baseline; padding: 12px 0; color: var(--pr-text-2); }
 .pr-auth > code { font-weight: 600; color: var(--pr-text); }
-.pr-intro .pr-desc { font-size: 16px; }
+.pr-intro .pr-desc { font-size: 14px; line-height: 1.7; }
+.pr-intro .pr-op-eyebrow { margin-bottom: 18px; }
+.pr-intro-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.pr-intro-group {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--pr-border);
+  border-radius: 12px; text-decoration: none; color: var(--pr-text-2); transition: border-color 0.15s;
+}
+.pr-intro-group:hover { border-color: var(--pr-border-strong); }
+.pr-intro-group-title { font-size: 14px; font-weight: 600; color: var(--pr-text); }
+.pr-intro-group-count { font-size: 12px; color: var(--pr-text-3); }
+.pr-intro-group-desc { margin-top: 6px; font-size: 13px; line-height: 1.5; }
+.pr-settings-group > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+.pr-settings-group > summary::-webkit-details-marker { display: none; }
+.pr-settings-group > summary::before { content: "›"; color: var(--pr-text-3); transition: transform 0.15s; }
+.pr-settings-group[open] > summary::before { transform: rotate(90deg); }
 
 /* Try it: a sheet over the page. */
 :root.pr-client-lock { overflow: hidden; }

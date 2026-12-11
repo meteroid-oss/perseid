@@ -1,7 +1,6 @@
 import { createHighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import type { Highlighter } from "./reference/index.js";
-import { lightTheme } from "./reference/shiki-theme.js";
 
 const ALIASES: Record<string, string> = { ts: "typescript", bash: "shellscript", sh: "shellscript" };
 
@@ -9,7 +8,8 @@ const ALIASES: Record<string, string> = { ts: "typescript", bash: "shellscript",
  * and grammars are imported by name, so a bundler keeps them. */
 export async function shikiHighlighter(): Promise<Highlighter> {
   const shiki = await createHighlighterCore({
-    themes: [import("shiki/dist/themes/github-light.mjs").then((m) => lightTheme(m.default)), import("shiki/dist/themes/vesper.mjs")],
+    // VS Code's Dark+ and Light+: the colors most readers know their code in.
+    themes: [import("shiki/dist/themes/light-plus.mjs"), import("shiki/dist/themes/dark-plus.mjs")],
     langs: [
       import("shiki/dist/langs/typescript.mjs"),
       import("shiki/dist/langs/python.mjs"),
@@ -23,7 +23,7 @@ export async function shikiHighlighter(): Promise<Highlighter> {
     engine: createJavaScriptRegexEngine(),
   });
   const loaded = new Set(shiki.getLoadedLanguages());
-  const themes = { light: "perseid-light", dark: "vesper" };
+  const themes = { light: "light-plus", dark: "dark-plus" };
   return (code, grammar) => {
     const name = ALIASES[grammar] ?? grammar;
     const lang = loaded.has(name) ? name : "text";

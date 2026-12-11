@@ -60,6 +60,8 @@ export interface RouteOptions {
   /** `false`: no page per model, nor their index. Operations show each type's fields inline,
    * at every depth, as Scalar and Stripe do. */
   models?: boolean;
+  /** The language shown until the reader picks one, such as `curl` or `typescript`. */
+  language?: string;
 }
 
 export type Route =
@@ -119,10 +121,13 @@ export function loadRoutes(
   format: UrlFormat = DEFAULT_FORMAT,
   options: RouteOptions = {},
 ): ReferenceRoutes {
-  const key = JSON.stringify([source, base, format, options.operationsBase, options.claimed?.length, options.models]);
+  const key = JSON.stringify([source, base, format, options.operationsBase, options.claimed?.length, options.models, options.language]);
   const hit = cache.get(key);
   if (hit) return hit;
   const reference = readReference(source);
+  // The first language is the one shown until the reader picks one.
+  const first = reference.languages.findIndex((l) => l.id === options.language);
+  if (first > 0) reference.languages.unshift(...reference.languages.splice(first, 1));
   const own = trimSlashes(base);
   const ops = trimSlashes(options.operationsBase ?? own);
   const claimed = new Set(options.claimed ?? []);
@@ -230,11 +235,12 @@ const METHOD_VARIANT: Record<string, string> = {
   delete: "danger",
 };
 
-/** The reference's Starlight sidebar: one collapsed group per resource, methods as badges. */
-function sidebarGroup(r: ReferenceRoutes, group: Group): object {
+/** The reference's Starlight sidebar: one group per resource, collapsed but for the first, methods
+ * as badges. */
+function sidebarGroup(r: ReferenceRoutes, group: Group, open = false): object {
   return {
     label: group.title,
-    collapsed: true,
+    collapsed: !open,
     items: [
       ...group.operations.map((op) => ({
         label: op.title,
@@ -250,7 +256,7 @@ function sidebarGroup(r: ReferenceRoutes, group: Group): object {
 export function sidebar(r: ReferenceRoutes): object[] {
   return [
     { label: "Introduction", link: `/${introPath(r)}` },
-    ...r.reference.groups.filter((g) => !g.parent).map((group) => sidebarGroup(r, group)),
+    ...r.reference.groups.filter((g) => !g.parent).map((group, i) => sidebarGroup(r, group, i === 0)),
     ...(r.reference.webhooks?.length
       ? [{
           label: "Webhooks",

@@ -176,9 +176,9 @@ export function renderOperation(op: Operation, group: Group, ref: Reference, opt
   return `<section class="pr-op" id="${esc(op.slug)}" data-group="${esc(group.id)}">
 <div class="pr-op-main">
 <div class="pr-op-head"><p class="pr-crumb">${esc(groupPath(group, ref))}</p><h3 class="pr-op-title"><a href="${esc(ctx.operationHref(op, group))}">${esc(op.title)}</a></h3></div>
+${op.description ? `<div class="pr-desc pr-op-desc">${md(op.description)}</div>` : ""}
 <div class="pr-endpoint-bar">${method(op.method)}<code class="pr-path">${path(op.path)}</code>${badges}<button class="pr-try pr-m-${esc(op.method)}" type="button">Try it${PLAY_ICON}</button></div>
 ${Object.values(op.sdk).some((s) => s?.signature) ? `<div class="pr-card pr-sdk"${IGNORE}><div class="pr-card-head"><span class="pr-card-title">Method</span>${languageSelect(ctx)}</div><div class="pr-card-body pr-signature">${signature}</div></div>` : ""}
-${op.description ? `<div class="pr-desc">${md(op.description)}</div>` : ""}
 ${authSection(op, ctx)}${sections.join("\n")}
 </div>
 <aside class="pr-op-side"${IGNORE}>
@@ -369,12 +369,12 @@ function tryItSettings(ref: Reference): string {
     ? `<label class="pr-client-row"><span class="pr-client-label">API key</span><span class="pr-client-secret"><input name="__key" type="password" placeholder="Paste a test-mode key" autocomplete="off" spellcheck="false"><button type="button" class="pr-client-reveal" aria-label="Show the key" aria-pressed="false">${EYE_ICON}</button></span></label>
 <label class="pr-client-row pr-client-toggle"><span class="pr-client-label">Remember on this device</span><input type="checkbox" role="switch" name="__remember"></label>`
     : "";
-  return `<h4 class="pr-section-title">Try it settings</h4>
+  return `<details class="pr-settings-group"><summary class="pr-section-title">Try it settings</summary>
 <form class="pr-settings"${IGNORE}><div class="pr-client-rows">
 <label class="pr-client-row"><span class="pr-client-label">Server</span><input name="__server" value="${esc(ref.servers[0]?.url ?? "")}" autocomplete="off" spellcheck="false"></label>
 ${key}
 <label class="pr-client-row pr-client-row-wide"><span class="pr-client-label">Headers<span class="pr-client-type">one per line</span></span><textarea name="__headers" rows="2" placeholder="Idempotency-Key: abc" spellcheck="false"></textarea></label>
-</div><p class="pr-client-note"></p></form>`;
+</div><p class="pr-client-note"></p></form></details>`;
 }
 
 const EYE_ICON = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>`;
@@ -382,6 +382,10 @@ const EYE_ICON = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" st
 export function renderIntro(ref: Reference, options: RenderOptions = {}): string {
   const ctx = context(ref, options);
   const server = ref.servers[0]?.url;
+  // The cURL tab shows a call to make first: the first GET that takes no path parameter.
+  const firstRequest = ref.groups
+    .flatMap((g) => g.operations)
+    .find((op) => op.method === "get" && !op.params.some((p) => p.in === "path") && op.samples.curl)?.samples.curl;
   const auth = ref.auth
     .map((a) => {
       const how =
@@ -400,8 +404,17 @@ export function renderIntro(ref: Reference, options: RenderOptions = {}): string
         l.setup ? code(l.setup, l.grammar, ctx) : "",
       ].join("") || undefined,
     ctx,
-    server ? code(`curl "${server}"`, "bash", ctx) : undefined,
+    firstRequest ? code(firstRequest, "bash", ctx) : server ? code(`curl "${server}"`, "bash", ctx) : undefined,
   );
+  const resources = ref.groups.filter((g) => !g.parent);
+  const count = (g: Group): number => g.operations.length + ref.groups.filter((c) => c.parent === g.id).reduce((n, c) => n + count(c), 0);
+  const cards = resources
+    .map((g) => {
+      const summary = g.description?.split(/\n\n|(?<=\.)\s/)[0]?.replace(/[`*_]/g, "");
+      const n = count(g);
+      return `<a class="pr-intro-group" href="${esc(ctx.groupHref(g))}"><span class="pr-intro-group-title">${esc(g.title)}</span><span class="pr-intro-group-count">${n} operation${n === 1 ? "" : "s"}</span>${summary ? `<span class="pr-intro-group-desc">${esc(summary)}</span>` : ""}</a>`;
+    })
+    .join("");
   return `<section class="pr-intro" id="introduction">
 <div class="pr-op-main">
 <div class="pr-op-eyebrow">${ref.version ? `<span class="pr-badge">v${esc(ref.version)}</span>` : ""}<span class="pr-badge">${ref.groups.reduce((n, g) => n + g.operations.length, 0)} operations</span></div>
@@ -409,6 +422,7 @@ export function renderIntro(ref: Reference, options: RenderOptions = {}): string
 ${ref.description ? `<div class="pr-desc">${md(ref.description)}</div>` : ""}
 ${server ? `<h4 class="pr-section-title">Base URL</h4><div class="pr-server"><code>${esc(server)}</code></div>` : ""}
 ${auth ? `<h4 class="pr-section-title">Authentication</h4>${auth}` : ""}
+${cards ? `<h4 class="pr-section-title">Resources</h4><div class="pr-intro-groups">${cards}</div>` : ""}
 ${tryItSettings(ref)}
 </div>
 <aside class="pr-op-side"><div class="pr-card pr-request"><div class="pr-card-head"><span class="pr-card-title">Client libraries</span>${languageSelect(ctx)}<button class="pr-copy" type="button" aria-label="Copy">${COPY_ICON}</button></div><div class="pr-card-body">${clients}</div></div></aside>
@@ -442,6 +456,8 @@ export function languageCss(ref: Reference): string {
   return ids
     .map((id) => `:root[data-pr-lang="${id}"] [data-l]:not([data-l="${id}"]){display:none}`)
     .concat(`:root:not([data-pr-lang]) [data-l]:not([data-l="${ids[0]}"]){display:none}`)
+    // cURL has no method to show: the endpoint bar says it.
+    .concat(`:root[data-pr-lang="curl"] .pr-sdk${ids[0] === "curl" ? ",:root:not([data-pr-lang]) .pr-sdk" : ""}{display:none}`)
     .join("\n");
 }
 
