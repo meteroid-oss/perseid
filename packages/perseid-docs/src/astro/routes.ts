@@ -375,14 +375,23 @@ export interface MarkdownPage {
   title: string;
   description?: string;
   text: string;
+  kind: Route["kind"];
+}
+
+export interface MarkdownOptions {
+  /** Keeps the samples of these languages only, such as `["curl"]`. */
+  languages?: string[];
+  /** Leaves out the types and response examples of operations, and lists their errors in a line each. */
+  compact?: boolean;
 }
 
 /** The reference's pages as Markdown: one per operation and per group, and the introduction. */
-export function markdownPages(r: ReferenceRoutes): MarkdownPage[] {
+export function markdownPages(r: ReferenceRoutes, options: MarkdownOptions = {}): MarkdownPage[] {
   const { reference } = r;
   const pages: MarkdownPage[] = [];
   const sdk = reference.languages.filter((l) => l.id !== "curl");
   pages.push({
+    kind: "intro",
     path: r.base,
     title: `${reference.title} API`,
     text: [
@@ -396,6 +405,7 @@ export function markdownPages(r: ReferenceRoutes): MarkdownPage[] {
   });
   for (const group of reference.groups) {
     pages.push({
+      kind: "group",
       path: groupPath(r, group),
       title: group.title,
       ...(group.description ? { description: firstSentence(group.description) } : {}),
@@ -409,10 +419,11 @@ export function markdownPages(r: ReferenceRoutes): MarkdownPage[] {
     });
     for (const op of group.operations) {
       pages.push({
+        kind: "operation",
         path: operationPath(r, op),
         title: op.title,
         ...(op.description ? { description: firstSentence(op.description) } : {}),
-        text: operationMarkdown(r, op),
+        text: operationMarkdown(r, op, options),
       });
     }
   }
@@ -422,17 +433,17 @@ export function markdownPages(r: ReferenceRoutes): MarkdownPage[] {
     return [`${level} ${w.name}`, w.description ?? "", schema ? `Payload: ${schema}` : ""].filter(Boolean).join("\n\n");
   };
   if (webhooks.length) {
-    pages.push({ path: `${r.base}/webhooks`, title: "Webhooks", text: ["# Webhooks", ...webhooks.map((w) => webhookText(w, "##"))].join("\n\n") });
+    pages.push({ kind: "webhooks", path: `${r.base}/webhooks`, title: "Webhooks", text: ["# Webhooks", ...webhooks.map((w) => webhookText(w, "##"))].join("\n\n") });
   }
-  for (const w of webhooks) pages.push({ path: webhookPath(r, w), title: w.name, text: `${webhookText(w, "#")}\n` });
+  for (const w of webhooks) pages.push({ kind: "webhook", path: webhookPath(r, w), title: w.name, text: `${webhookText(w, "#")}\n` });
   const models = Object.values(reference.models)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((m) => ({ name: m.name, text: modelMarkdown({ ...m, schema: flatten(m.schema, reference.models) }) }));
   if (!r.models) return pages;
   if (models.length) {
-    pages.push({ path: `${r.base}/models`, title: "Models", text: ["# Models", ...models.map((m) => m.text)].join("\n\n") });
+    pages.push({ kind: "models", path: `${r.base}/models`, title: "Models", text: ["# Models", ...models.map((m) => m.text)].join("\n\n") });
   }
-  for (const m of models) pages.push({ path: `${r.base}/models/${m.name}`, title: m.name, text: `${m.text.replace(/^## /, "# ")}\n` });
+  for (const m of models) pages.push({ kind: "model", path: `${r.base}/models/${m.name}`, title: m.name, text: `${m.text.replace(/^## /, "# ")}\n` });
   return pages;
 }
 
@@ -445,7 +456,7 @@ function modelMarkdown(model: import("../reference/index.js").Model): string {
     .join("\n\n");
 }
 
-function operationMarkdown(r: ReferenceRoutes, op: Operation): string {
+function operationMarkdown(r: ReferenceRoutes, op: Operation, { languages, compact }: MarkdownOptions): string {
   const { reference } = r;
   const out = [`# ${op.title}`, `\`${op.method.toUpperCase()} ${reference.servers[0]?.url ?? ""}${op.path}\``];
   if (op.description) out.push(op.description);
@@ -466,16 +477,18 @@ function operationMarkdown(r: ReferenceRoutes, op: Operation): string {
         .join("\n")}`,
     );
   }
-  for (const resp of op.responses) {
+  const errors = compact ? op.responses.filter((x) => /^[45]/.test(x.status)) : [];
+  for (const resp of op.responses.filter((x) => !errors.includes(x))) {
     const type = resp.schema ? `: ${mdType(resp.schema)}` : "";
-    out.push(`## Response ${resp.status}${type}\n\n${resp.description ?? ""}${resp.example !== undefined && resp.status.startsWith("2") ? `\n\n\`\`\`json\n${JSON.stringify(resp.example, null, 2)}\n\`\`\`` : ""}`);
+    out.push(`## Response ${resp.status}${type}\n\n${resp.description ?? ""}${!compact && resp.example !== undefined && resp.status.startsWith("2") ? `\n\n\`\`\`json\n${JSON.stringify(resp.example, null, 2)}\n\`\`\`` : ""}`);
   }
+  if (errors.length) out.push(`## Errors\n\n${errors.map((x) => `- ${x.status}${x.description ? `: ${oneLine(x.description.split(/\n\n|(?<=\.)\s/)[0]!)}` : ""}`).join("\n")}`);
   const samples = reference.languages
-    .filter((l) => op.samples[l.id])
+    .filter((l) => op.samples[l.id] && (!languages || languages.includes(l.id)))
     .map((l) => `### ${l.label}\n\n${op.sdk[l.id]?.signature ? `\`${op.sdk[l.id]!.signature!.replace(/\s*\n\s*/g, " ")}\`\n\n` : ""}\`\`\`${l.grammar}\n${op.samples[l.id]}\n\`\`\``);
   if (samples.length) out.push(`## Examples\n\n${samples.join("\n\n")}`);
   // Without model pages, the twin carries the types the operation names.
-  if (!r.models) {
+  if (!r.models && !compact) {
     const used = modelsUsed([...op.params.map((p) => p.schema), ...(op.body ? [op.body.schema] : []), ...op.responses.flatMap((x) => (x.schema ? [x.schema] : []))], reference.models);
     if (used.length) {
       out.push(`## Types\n\n${used.map((name) => modelMarkdown({ ...reference.models[name]!, schema: flatten(reference.models[name]!.schema, reference.models) })).join("\n\n")}`);
@@ -550,3 +563,9 @@ export const routeBase = (pattern: string, references: SiteReference[]) =>
   routeBases(references)
     .sort((a, b) => b.length - a.length)
     .find((b) => pattern.endsWith(`/${b}/[...slug]`)) ?? "";
+
+/** A guide as Markdown: its title, description and body, without the MDX imports. */
+export function guideMarkdown(title: string, description: string | undefined, body: string): string {
+  const text = body.replace(/^import\s.+?;?\s*$/gm, "").replace(/<div class="pd-frame-page" \/>\n*/g, "").trim();
+  return `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${text}\n`;
+}

@@ -63,6 +63,14 @@ it doesn't: operations show each type's fields where they use it, expanded at an
 Scalar and Stripe do, and each operation's Markdown lists the types it uses. A spec with
 hundreds of schemas then builds a page per operation and none per schema.
 
+## For agents
+
+Every page has a Markdown twin at its URL plus `.md`. `/llms.txt` lists them, and
+`/llms-full.txt` holds them all in one file: every guide, then each operation with its parameters
+and cURL sample, its errors in a line each, without types or response examples, which the
+operation's own `.md` keeps. `llms: { intro }` puts a paragraph of the site's own at the top of
+both. A `public/llms.txt` or `public/llms-full.txt` replaces the generated one.
+
 ## A legacy version of the API
 
 `references` adds API references beside the main one, each from its own folder or docs model. A

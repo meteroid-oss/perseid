@@ -77,6 +77,9 @@ export interface PerseidDocsOptions {
   anchors?: { label: string; href: string; icon?: string }[];
   /** The page menu next to each title: `copy`, `view`, `chatgpt`, `claude`, `perplexity`, `grok`. */
   contextual?: string[];
+  /** `llms.txt` and `llms-full.txt`: `intro`, Markdown said first in both, such as what the API
+   * is for and which pages to read first. A file of the same name in `public/` replaces each. */
+  llms?: { intro?: string };
   /** The theme until the reader picks one. */
   appearance?: "dark" | "light";
   /** Fonts loaded from Google Fonts: Geist and Geist Mono by default, `false` for none. */
@@ -274,6 +277,7 @@ export default function perseidDocs(options: PerseidDocsOptions): AstroIntegrati
                         navbar: options.navbar,
                         anchors: options.anchors,
                         contextual: options.contextual,
+                        llms: options.llms,
                         appearance: options.appearance,
                       })};`
                     : undefined,
@@ -283,6 +287,7 @@ export default function perseidDocs(options: PerseidDocsOptions): AstroIntegrati
         });
         injectRoute({ pattern: "/[...slug].md", entrypoint: here("../../astro/routes/markdown.ts"), prerender: true });
         injectRoute({ pattern: "/llms.txt", entrypoint: here("../../astro/routes/llms.ts"), prerender: true });
+        injectRoute({ pattern: "/llms-full.txt", entrypoint: here("../../astro/routes/llms-full.ts"), prerender: true });
         for (const base of routeBases(references)) {
           injectRoute({ pattern: `/${base}/[...slug]`, entrypoint: here("../../astro/ReferencePage.astro"), prerender: true });
         }
