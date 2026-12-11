@@ -115,7 +115,7 @@ pub(crate) fn clashing_type_names(types: &Types) -> Vec<String> {
     for name in types.keys() {
         if let Some(other) = seen.insert(name.to_upper_camel_case(), name) {
             errors.push(format!(
-                "schemas `{other}` and `{name}` both become the type `{}`",
+                "schemas `{other}` and `{name}` both become the type `{}`: name one in `[models]`",
                 name.to_upper_camel_case()
             ));
         }
@@ -4576,7 +4576,7 @@ mod tests {
         }));
         assert_eq!(
             clashing_type_names(&types),
-            ["schemas `Issue` and `issue` both become the type `Issue`"]
+            ["schemas `Issue` and `issue` both become the type `Issue`: name one in `[models]`"]
         );
         let errors = clashing_identifiers(&types);
         assert_eq!(errors.len(), 1, "{errors:?}");

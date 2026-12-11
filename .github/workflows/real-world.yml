@@ -28,6 +28,10 @@ jobs:
           - spec: openai
             url: https://raw.githubusercontent.com/openai/openai-openapi/master/openapi.yaml
             exclude: '"create-realtime-call"'
+            # `model`, an image model's id, would be the type `Model` too.
+            config: |
+              [models]
+              model = "ImageModel"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -58,11 +62,13 @@ jobs:
         env:
           SPEC_URL: ${{ matrix.url }}
           EXCLUDE: ${{ matrix.exclude }}
+          CONFIG: ${{ matrix.config }}
           LANGUAGE: ${{ matrix.language }}
         run: |
           mkdir sdk && cd sdk
           "$RUNNER_TEMP/perseid/bin/perseid" init --spec "$SPEC_URL" --sdks "$LANGUAGE"
           sed -i "1i exclude = [$EXCLUDE]" perseid.toml
+          printf '\n%s\n' "$CONFIG" >> perseid.toml
           "$RUNNER_TEMP/perseid/bin/perseid" generate --no-format
           "$RUNNER_TEMP/perseid/bin/perseid" generate --no-format --check
       - if: matrix.language == 'rust'
