@@ -191,7 +191,7 @@ impl Fill<'_> {
         {
             self.missing()?;
         }
-        let mut fields = self.struct_fields(name, &[])?;
+        let mut fields = self.struct_fields(name, &[], &op["request_body_example"])?;
         if fields.iter().any(|f| op["stream_property"] == f["name"]) {
             self.missing()?;
             fields.retain(|f| op["stream_property"] != f["name"]);
@@ -199,8 +199,9 @@ impl Fill<'_> {
         Some(json!({ "schema": name, "fields": fields }))
     }
 
-    /// The required fields of the struct `name` as literals, `outer` the structs it is nested in.
-    fn struct_fields(&mut self, name: &str, outer: &[&str]) -> Option<Vec<Value>> {
+    /// The required fields of the struct `name` as literals, `outer` the structs it is nested in,
+    /// their values from `given`, the struct's example, else from each field's own.
+    fn struct_fields(&mut self, name: &str, outer: &[&str], given: &Value) -> Option<Vec<Value>> {
         let schema = &self.types[name];
         if schema["kind"] != "struct" || outer.contains(&name) || outer.len() >= MAX_DEPTH {
             return None;
@@ -222,7 +223,11 @@ impl Fill<'_> {
                 self.missing()?;
                 continue;
             }
-            match self.value(name, &field["type"], &field["example"], &outer) {
+            let example = given
+                .get(name)
+                .filter(|v| !v.is_null())
+                .unwrap_or(&field["example"]);
+            match self.value(name, &field["type"], example, &outer) {
                 Some(value) => fields.push(value),
                 None => self.missing()?,
             }
@@ -262,7 +267,7 @@ impl Fill<'_> {
             }
             ("SchemaRef", Some("struct")) => {
                 let schema = ty["name"].as_str()?;
-                let fields = self.struct_fields(schema, outer)?;
+                let fields = self.struct_fields(schema, outer, example)?;
                 return Some(json!({
                     "name": name, "kind": "object", "type": "SchemaRef", "schema": schema,
                     "fields": fields,
@@ -451,6 +456,55 @@ mod tests {
         assert_eq!(
             pick(&model),
             json!({ "call": null, "list": null, "stream": null, "download": null, "create": null })
+        );
+    }
+
+    #[test]
+    fn bodies_take_their_values_from_the_spec_example_of_the_request() {
+        let spec = json!({
+            "openapi": "3.1.0",
+            "info": { "title": "Notes", "version": "1" },
+            "paths": { "/notes": { "post": {
+                "operationId": "create_note",
+                "tags": ["notes"],
+                "requestBody": { "required": true, "content": { "application/json": {
+                    "schema": { "$ref": "#/components/schemas/Note" },
+                    "example": { "text": "Ship by Friday", "author": { "name": "Ada" }, "pinned": true },
+                } } },
+                "responses": { "200": { "description": "ok" } },
+            } } },
+            "components": { "schemas": {
+                "Note": {
+                    "type": "object",
+                    "required": ["text", "author", "kind"],
+                    "properties": {
+                        "text": { "type": "string", "example": "A note" },
+                        "kind": { "type": "string", "example": "memo" },
+                        "author": { "$ref": "#/components/schemas/Author" },
+                        "pinned": { "type": "boolean" },
+                    },
+                },
+                "Author": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } },
+            } },
+        })
+        .to_string();
+        let create = &examples(&api_of(&spec))["create"];
+        let fields = create["body"]["fields"].as_array().unwrap();
+        let value = |name: &str| fields.iter().find(|f| f["name"] == name).unwrap().clone();
+        assert_eq!(
+            value("text")["value"],
+            "Ship by Friday",
+            "the request's example wins"
+        );
+        assert_eq!(value("kind")["value"], "memo", "else the field's own");
+        assert_eq!(
+            value("author")["fields"][0]["value"],
+            "Ada",
+            "nested structs too"
+        );
+        assert!(
+            fields.iter().all(|f| f["name"] != "pinned"),
+            "optional fields stay out"
         );
     }
 

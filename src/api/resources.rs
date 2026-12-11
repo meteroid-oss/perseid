@@ -650,6 +650,10 @@ pub(crate) struct Operation {
     /// Name of the request body type, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) request_body_schema_name: Option<String>,
+    /// The request body's example in the spec: its media type's `example`, else the first of its
+    /// `examples`. Samples take their values from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) request_body_example: Option<serde_json::Value>,
     /// Some request bodies are required, but all the fields are optional (i.e. the CLI can omit
     /// this from the argument list).
     /// Only useful when `request_body_schema_name` is `Some`.
@@ -1026,10 +1030,12 @@ impl Operation {
             .and_then(|b| b.as_item())
             .is_some_and(|b| !b.required);
         let mut request = RequestBody::default();
+        let mut request_body_example = None;
         if let Some(body) = op.request_body {
             let ReferenceOr::Item(body) = body else {
                 return Err(SpecError("unresolved `$ref` request body").into());
             };
+            request_body_example = body_example(&body);
             request = RequestBody::from_openapi(body, component_schemas).context("request body")?;
         }
 
@@ -1095,6 +1101,7 @@ impl Operation {
             header_params,
             query_params,
             request_body_schema_name: request.schema_name,
+            request_body_example,
             request_body_is_list: request.is_list,
             request_body_json_type: request.json_type,
             request_body_union: None,
@@ -1685,6 +1692,18 @@ fn parameter_example(
         schema = schemas.get(&get_schema_name(obj.reference.as_deref())?)?;
     }
     None
+}
+
+/// The example of a JSON request body: its media type's `example`, else the first of its
+/// `examples` given inline.
+fn body_example(body: &openapi::RequestBody) -> Option<serde_json::Value> {
+    let (_, media) = (body.content.iter()).find(|(ty, _)| ty.contains("json"))?;
+    (media.example.clone()).or_else(|| {
+        media
+            .examples
+            .values()
+            .find_map(|e| e.as_item()?.value.clone())
+    })
 }
 
 /// How a path parameter is serialized, or `None` for a plain `simple` text scalar, which SDKs
