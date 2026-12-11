@@ -55,6 +55,9 @@ export interface PerseidDocsOptions {
   referenceBase?: string;
   /** More API references, such as the legacy version of the API. */
   references?: ReferenceOptions[];
+  /** The language the references show until the reader picks one: `curl` by default, or an SDK's
+   * language such as `typescript`. */
+  language?: string;
   /** `false`: no page per model in any reference. Operations show each type's fields inline, at
    * every depth, as Scalar and Stripe do, and their Markdown lists the types they use. */
   models?: boolean;
@@ -131,7 +134,7 @@ function siteReferences(root: string, options: PerseidDocsOptions, format: UrlFo
   const main = trim(options.referenceBase ?? "api-reference");
   const out: SiteReference[] = [];
   const source = referenceSource(root, options, true);
-  const models = options.models === false ? { models: false } : {};
+  const models = { ...(options.models === false ? { models: false } : {}), language: options.language ?? "curl" };
   if (source) out.push({ id: "", label: "API Reference", source, base: main, ...models });
   for (const r of options.references ?? []) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(r.id)) throw new Error(`perseid-docs: name references in lowercase letters, digits and dashes, not "${r.id}"`);

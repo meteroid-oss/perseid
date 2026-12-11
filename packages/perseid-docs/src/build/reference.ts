@@ -312,7 +312,7 @@ function operation(
     out.sdk[language] = { method: call.method, signature: call.signature, params: names };
     out.samples[language] = wrap(call.sample, language);
   }
-  out.samples.curl = curl(out, models, baseUrl, envVar, auth);
+  out.samples.curl = curl(out, models, baseUrl, envVar, auth, bodyExample(spec, op));
   return out;
 }
 
@@ -331,12 +331,21 @@ function mediaExample(spec: Obj, media: Obj): unknown {
   return undefined;
 }
 
+/** The request body's example the spec gives, if any. */
+function bodyExample(spec: Obj, op: Obj): unknown {
+  const body = resolve(spec, op.requestBody);
+  if (!isObj(body) || !isObj(body.content)) return undefined;
+  const [, media] = pickContent(body.content);
+  return isObj(media) ? mediaExample(spec, media) : undefined;
+}
+
 function curl(
   op: Operation,
   models: Record<string, Schema>,
   baseUrl: string,
   envVar: string,
   auth: AuthScheme[],
+  given?: unknown,
 ): string {
   const query = op.params
     .filter((p) => p.in === "query" && p.required)
@@ -357,7 +366,7 @@ function curl(
   }
   if (op.body) {
     if (/json/.test(op.body.contentType)) {
-      const example = sample(op.body.schema, models, { requiredOnly: true, skipReadOnly: true });
+      const example = given ?? sample(op.body.schema, models, { requiredOnly: true, skipReadOnly: true });
       lines.push(`-H "Content-Type: ${op.body.contentType}"`);
       lines.push(`-d '${JSON.stringify(example, null, 2).replace(/'/g, "'\\''")}'`);
     } else if (/multipart/.test(op.body.contentType)) {

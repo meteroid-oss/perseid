@@ -10,7 +10,6 @@ import type { DocsData } from "../src/build/data.js";
 import { assemble } from "../src/build/reference.js";
 import { parseSpec } from "../src/build/spec.js";
 import { languageCss, PRE_PAINT, renderLayout } from "../src/reference/index.js";
-import { lightTheme, type ShikiTheme } from "../src/reference/shiki-theme.js";
 
 const SHIKI = "https://esm.sh/shiki@4.5.0";
 
@@ -53,13 +52,10 @@ export async function render(options: Options): Promise<void> {
 async function highlight(root: Element): Promise<void> {
   type Shiki = {
     codeToHtml: (code: string, o: object) => Promise<string>;
-    bundledThemes: Record<string, () => Promise<{ default: ShikiTheme }>>;
   };
   let shiki: Shiki;
-  let light: ShikiTheme;
   try {
     shiki = (await import(/* @vite-ignore */ SHIKI)) as Shiki;
-    light = lightTheme((await shiki.bundledThemes["github-light"]!()).default);
   } catch {
     return;
   }
@@ -69,7 +65,7 @@ async function highlight(root: Element): Promise<void> {
     try {
       const html = await shiki.codeToHtml(code.textContent ?? "", {
         lang: lang(grammar),
-        themes: { light, dark: "vesper" },
+        themes: { light: "light-plus", dark: "dark-plus" },
         defaultColor: false,
       });
       code.innerHTML = html.replace(/^<pre[^>]*><code>/, "").replace(/<\/code><\/pre>$/, "");

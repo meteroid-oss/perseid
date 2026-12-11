@@ -197,3 +197,16 @@ test("without model pages, types expand where they are used and the Markdown car
   assert.match(twin.text, /## Types\n\n## A[\s\S]*## E/);
   assert.ok(!markdownPages(r).some((p) => p.path.includes("/models")));
 });
+
+test("the language shown first is the one asked for, cURL by default on a site", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lang-"));
+  writeFileSync(join(dir, "openapi.json"), JSON.stringify({ openapi: "3.1.0", info: { title: "Acme", version: "1" }, paths: {} }));
+  writeFileSync(
+    join(dir, "docs-data.json"),
+    JSON.stringify({ name: "Acme", base_url: "https://api.acme.com", resources: [], languages: { typescript: { install: "npm i acme", setup: "new Acme()", operations: {}, types: {} }, python: { install: "pip install acme", setup: "Acme()", operations: {}, types: {} } } }),
+  );
+  const source = { spec: join(dir, "openapi.json"), data: join(dir, "docs-data.json") };
+  assert.deepEqual(loadRoutes(source, "api-reference").reference.languages.map((l) => l.id), ["typescript", "python", "curl"]);
+  assert.deepEqual(loadRoutes(source, "api-reference", undefined, { language: "curl" }).reference.languages.map((l) => l.id), ["curl", "typescript", "python"]);
+  assert.deepEqual(loadRoutes(source, "api-reference", undefined, { language: "python" }).reference.languages.map((l) => l.id), ["python", "typescript", "curl"]);
+});

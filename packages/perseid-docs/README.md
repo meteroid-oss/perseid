@@ -51,6 +51,11 @@ export default defineConfig({
 });
 ```
 
+## Languages
+
+The reference shows cURL until the reader picks a language, which it remembers.
+`language: "typescript"` shows an SDK's first instead.
+
 ## Types
 
 Each model gets a page, which the types of signatures and fields link to. With `models: false`,
