@@ -3,11 +3,14 @@ import { getCollection } from "astro:content";
 import config from "virtual:perseid-docs/config";
 import { markdownHref, markdownPages, siteRoutes } from "perseid-docs/routes";
 
-/** llms.txt: every page with its Markdown URL and description, the convention agents look for. */
+/** llms.txt: the site's intro, then every page with its Markdown URL and description, the
+ * convention agents look for. A `public/llms.txt` of the site takes its place. */
 export const GET: APIRoute = async ({ site }) => {
   const origin = site ? site.origin : "";
   const docs = (await getCollection("docs")).sort((a, b) => a.id.localeCompare(b.id));
-  const lines = [`# ${config.title}`, "", ...(config.description ? [`> ${config.description}`, ""] : []), "## Docs", ""];
+  const lines = [`# ${config.title}`, "", ...(config.description ? [`> ${config.description}`, ""] : [])];
+  if (config.llms?.intro) lines.push(config.llms.intro.trim(), "");
+  lines.push(`The whole documentation in one file: ${origin}${config.format.base.replace(/\/+$/, "")}/llms-full.txt`, "", "## Docs", "");
   for (const e of docs) {
     lines.push(`- [${e.data.title}](${origin}${markdownHref(e.id, config.format)})${e.data.description ? `: ${e.data.description}` : ""}`);
   }

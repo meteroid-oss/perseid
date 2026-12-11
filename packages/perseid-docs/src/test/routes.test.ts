@@ -182,7 +182,7 @@ test("without model pages, types expand where they are used and the Markdown car
   const spec = {
     openapi: "3.1.0",
     info: { title: "Acme", version: "1" },
-    paths: { "/a": { get: { operationId: "get_a", summary: "Get A", tags: ["A"], responses: { "200": { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/A" } } } } } } } },
+    paths: { "/a": { get: { operationId: "get_a", summary: "Get A", tags: ["A"], responses: { "200": { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/A" } } } }, "404": { description: "No such A. Check its id." } } } } },
     components: { schemas: { A: node("B"), B: node("C"), C: node("D"), D: node("E"), E: node("A") } },
   };
   writeFileSync(join(dir, "openapi.json"), JSON.stringify(spec));
@@ -195,6 +195,10 @@ test("without model pages, types expand where they are used and the Markdown car
   assert.ok(html.includes('<span class="pr-type-name">E</span>'));
   const twin = markdownPages(r).find((p) => p.path === op.path)!;
   assert.match(twin.text, /## Types\n\n## A[\s\S]*## E/);
+  const compact = markdownPages(r, { languages: ["curl"], compact: true }).find((p) => p.path === op.path)!;
+  assert.ok(!compact.text.includes("## Types"));
+  assert.ok(compact.text.includes("## Response 200"));
+  assert.ok(compact.text.includes("## Errors\n\n- 404: No such A.\n"));
   assert.ok(!markdownPages(r).some((p) => p.path.includes("/models")));
 });
 
