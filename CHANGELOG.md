@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.5](https://github.com/meteroid-oss/perseid/compare/v0.15.4...v0.15.5) (2026-12-13)
+
+
+### Features
+
+* **perseid-docs:** mermaid diagrams, in the site's colours ([#146](https://github.com/meteroid-oss/perseid/issues/146)) ([7e4abc3](https://github.com/meteroid-oss/perseid/commit/7e4abc39afe4b306219e87c0fa780abd96796c89))
+
 ## [0.15.4](https://github.com/meteroid-oss/perseid/compare/v0.15.3...v0.15.4) (2026-12-11)
 
 
