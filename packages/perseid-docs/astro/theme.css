@@ -370,3 +370,24 @@ a.pd-card:hover { border-color: color-mix(in srgb, var(--pd-text) 22%, transpare
   * { transition: none !important; }
 }
 .sl-markdown-content { line-height: 1.65; }
+
+.sl-markdown-content pre.pd-mermaid {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  margin-block: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 12px;
+  background: var(--pd-page);
+  font-family: inherit;
+  white-space: pre;
+}
+.sl-markdown-content pre.pd-mermaid:not([data-processed]) {
+  color: transparent;
+  min-height: 8rem;
+}
+.pd-mermaid .node rect {
+  rx: 6px;
+  ry: 6px;
+}

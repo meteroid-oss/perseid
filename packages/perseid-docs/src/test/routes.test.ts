@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatHref, loadRoutes, markdownHref, markdownPages, mintlifySlug, operationHref, groupHref, sidebar, staticPaths, webhookHref } from "../astro/routes.js";
 import rehypeBaseLinks from "../astro/base-links.js";
+import { remarkMermaid, satteriMermaid } from "../astro/mermaid.js";
 import { pages, renderRoute, routePaths, siteRoutes, type SiteReference } from "../astro/routes.js";
 import { fileURLToPath } from "node:url";
 
@@ -213,4 +214,24 @@ test("the language shown first is the one asked for, cURL by default on a site",
   assert.deepEqual(loadRoutes(source, "api-reference").reference.languages.map((l) => l.id), ["typescript", "python", "curl"]);
   assert.deepEqual(loadRoutes(source, "api-reference", undefined, { language: "curl" }).reference.languages.map((l) => l.id), ["curl", "typescript", "python"]);
   assert.deepEqual(loadRoutes(source, "api-reference", undefined, { language: "python" }).reference.languages.map((l) => l.id), ["python", "typescript", "curl"]);
+});
+
+test("mermaid fences become diagrams, other code stays code", () => {
+  const tree = {
+    type: "root",
+    children: [
+      { type: "code", lang: "mermaid", value: "flowchart LR\n  A --> B" },
+      { type: "code", lang: "ts", value: "let a = 1;" },
+    ],
+  };
+  remarkMermaid()(tree);
+  assert.deepEqual(tree.children[0], {
+    type: "paragraph",
+    data: { hName: "pre", hProperties: { className: ["pd-mermaid"] } },
+    children: [{ type: "text", value: "flowchart LR\n  A --> B" }],
+  });
+  assert.equal(tree.children[1]!.type, "code");
+  let replaced: unknown;
+  satteriMermaid().code({ type: "code", lang: "mermaid", value: "x" }, { replaceNode: (_, next) => (replaced = next) });
+  assert.equal((replaced as { data: { hName: string } }).data.hName, "pre");
 });

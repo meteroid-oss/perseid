@@ -8,6 +8,7 @@ import type { StarlightUserConfig } from "@astrojs/starlight/types";
 import starlightSidebarTopics from "starlight-sidebar-topics";
 import type { AstroIntegration } from "astro";
 import { registerBaseLinks } from "./base-links.js";
+import { registerMermaid } from "./mermaid.js";
 import { formatHref, pages, routeBases, sidebar as referenceSidebar, siteRoutes, type ReferenceSource, type SiteReference, type UrlFormat } from "./routes.js";
 
 type Sidebar = NonNullable<StarlightUserConfig["sidebar"]>;
@@ -189,6 +190,9 @@ export default function perseidDocs(options: PerseidDocsOptions): AstroIntegrati
         const references = siteReferences(root, options, format);
         if (!registerBaseLinks((config.markdown as unknown as { processor?: Parameters<typeof registerBaseLinks>[0] }).processor, config.base)) {
           logger.warn(`the Markdown processor isn't Sätteri or unified: links in pages won't take the base ${config.base}`);
+        }
+        if (!registerMermaid((config.markdown as unknown as { processor?: Parameters<typeof registerMermaid>[0] }).processor)) {
+          logger.warn("the Markdown processor isn't Sätteri or unified: mermaid diagrams will show as code");
         }
         const sidebars = new Map(references.map((r) => [r.id, referenceSidebar(siteRoutes(r, format)) as Sidebar]));
         const plugins = [...(options.starlight?.plugins ?? [])];
