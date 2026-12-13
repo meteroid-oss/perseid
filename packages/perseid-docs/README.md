@@ -63,6 +63,11 @@ it doesn't: operations show each type's fields where they use it, expanded at an
 Scalar and Stripe do, and each operation's Markdown lists the types it uses. A spec with
 hundreds of schemas then builds a page per operation and none per schema.
 
+## Diagrams
+
+A ` ```mermaid ` code block renders as a diagram in the site's colours, light or dark. Mermaid
+loads only on the pages that have one, and each page's Markdown keeps the diagram's source.
+
 ## For agents
 
 Every page has a Markdown twin at its URL plus `.md`. `/llms.txt` lists them, and
