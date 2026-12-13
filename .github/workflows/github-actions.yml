@@ -1,8 +1,23 @@
 name: CI
+# The npm packages have their own workflows; the generator never reads them, docs/ or the root's Markdown.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "packages/**"
+      - "docs/**"
+      - "*.md"
+      - ".github/workflows/docs-package.yml"
+      - ".github/workflows/release-docs.yml"
+      - ".github/workflows/release-mcp.yml"
   pull_request:
+    paths-ignore:
+      - "packages/**"
+      - "docs/**"
+      - "*.md"
+      - ".github/workflows/docs-package.yml"
+      - ".github/workflows/release-docs.yml"
+      - ".github/workflows/release-mcp.yml"
   workflow_dispatch:
 permissions:
   contents: read
