@@ -133,9 +133,12 @@ claude mcp add petstore -e PETSTORE_API_KEY=sk_live_... -- npx -y petstore-mcp
 or hosted, with an OAuth sign-in, for claude.ai and ChatGPT connectors.
 
 **API docs that speak their SDK.** Signatures, parameter names and samples follow the language
-the reader picks:
+the reader picks. Here, Meteroid's own API:
 
-<p align="center"><img src=".github/docs-reference.gif" alt="perseid-docs: the same operation shown in TypeScript, Python, Go, Rust, Java and C#" width="100%"></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/docs-dark.gif">
+  <img src=".github/docs-light.gif" alt="perseid-docs: Meteroid's ingest endpoint shown in TypeScript, Python, Go, Rust, Java and C#" width="100%">
+</picture>
 
 ## Why perseid
 
