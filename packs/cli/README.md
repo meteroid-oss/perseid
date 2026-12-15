@@ -657,7 +657,6 @@ UPDATE_GOLDEN=1 ACME=$PWD/packs/cli/target/debug/acme python3 packs/cli/tests/e2
 `tests/acme/Cargo.lock` and `generated.Cargo.lock` pin the CLI's dependencies, which `run.sh`
 builds `--locked`: `UPDATE_LOCKS=1` rewrites them, after a change of dependencies or of perseid.
 
-CI (`.github/workflows/cli.yml`) runs both: the runtime's tests on Linux, macOS and Windows and
-its check with Rust 1.89, its `rust-version`; the pack with perseid at a commit of its
-`feat/packs` branch until a release has pack targets, then the rendered CLI's tests on macOS
-and Windows.
+CI (`.github/workflows/packs-cli.yml`) runs both: the runtime's tests on Linux, macOS and Windows
+and its check with Rust 1.89, its `rust-version`; the pack with perseid built from the same commit,
+then the rendered CLI's tests on macOS and Windows.

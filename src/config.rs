@@ -21,7 +21,7 @@ pub const SCHEMA_URL: &str =
 #[serde(deny_unknown_fields)]
 #[schemars(title = "perseid.toml")]
 pub struct Config {
-    /// The OpenAPI document (3.0 or 3.1, JSON or YAML) generated from: a path relative to
+    /// The OpenAPI document (Swagger 2.0 or OpenAPI 3.0 to 3.2, JSON or YAML) generated from: a path relative to
     /// perseid.toml, where `perseid connect` pushes it from another repository, or an http(s) URL.
     #[serde(default = "default_spec")]
     pub spec: String,
@@ -247,7 +247,8 @@ pub struct TargetTable {
     /// (`sdks`, the default), once the SDK of a language is (`rust`, the default of a pack, which
     /// waits for no other), or with the SDK pull requests (`generate`).
     pub after: Option<After>,
-    /// The folder of a pack, relative to perseid.toml: a program wrapping the SDK `wraps` names,
+    /// A built-in pack (`cli`, `mcp`) or the path of a pack's folder relative to perseid.toml
+    /// (`./packs/mine`): a program wrapping the SDK `wraps` names,
     /// rendered from the pack's templates against that SDK's model.
     pub pack: Option<String>,
     /// The SDK the pack wraps, among `sdks`.
@@ -450,11 +451,11 @@ language!(TypeScript, "npm package name: the kebab-case `name` by default." {
     runtime: Option<Runtime>,
 });
 language!(Python, "Python package name: the snake_case `name` by default." {});
-language!(Go, "Go package name: the snake_case `name` by default." {
+language!(Go, "Go package name: the snake_case `name` without underscores by default." {
     /// Module path: that of the repository and folder the SDK lives in by default.
     module: Option<String>,
 });
-language!(Java, "Java package: `com.{name}` by default." {});
+language!(Java, "Java package: `com.` and the snake_case `name` without underscores by default." {});
 language!(CSharp, "Root namespace and NuGet package: `name` by default." {});
 
 fn target<'de, T, D>(d: D) -> Result<Option<Target>, D::Error>

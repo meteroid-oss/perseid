@@ -43,7 +43,8 @@ repo = "acme/api-{lang}"
 ```
 
 `{lang}` is the language as `sdks` names it. A `repo` without `{lang}`, such as
-`"acme/api-sdks"`, holds every SDK in a folder named after its language.
+`"acme/api-sdks"`, holds every SDK in a folder named after its language. A single SDK there sits
+at its root.
 
 ### A separate SDKs repository
 
@@ -157,8 +158,11 @@ GitHub with `perseid.toml`, prints the plan and applies it once you agree:
 1. The perseid App, on the repository holding `perseid.toml`, every SDK repository and the
    repositories of the [targets](#targets). It opens the App's installation page with them
    selected, then checks the installation covers them.
-   Skipped when they have `SDK_GITHUB_TOKEN`, or your own App (`SDK_APP_ID`), which `perseid app`
-   manages.
+   With your own App (`SDK_APP_ID` on the repository holding `perseid.toml`), it extends that App
+   to new repositories instead, as `perseid app` does. Skipped when the repository holding
+   `perseid.toml` and every SDK repository have `SDK_GITHUB_TOKEN`. The perseid App refuses an
+   installation on all of an account's repositories, and every repository must belong to the
+   account of the one holding `perseid.toml`.
 2. `sdk-ci.yml` and `sdk-release.yml` in each SDK repository, committed with your credentials to
    the default branch, or through one pull request when the branch takes no direct push. One whose
    first line you removed stays yours.
@@ -178,11 +182,13 @@ change them. Pin it if you prefer, and let Dependabot's `github-actions` updates
 | Flag | Effect |
 |---|---|
 | none | Writes the SDKs where `perseid.toml` says, and prints where each one went |
-| `--out <dir>` | Writes every SDK to `<dir>/<language>`, without cloning anything |
+| `<languages>` | Only these SDKs, among `sdks` |
+| `--out <dir>` | Writes every SDK to `<dir>/<path>` (`<dir>/<language>` for an SDK at the root of its repository), without cloning anything |
 | `--check` | Fails when the SDKs differ from what the spec gives. With `--out`, compares against that directory |
 | `--pr` | Commits the SDKs and opens pull requests, see [the Action](#github-action), then those of the [targets](#targets) |
 | `--spec <path\|url>` | Reads another spec |
 | `--no-format` | Skips the formatters |
+| `--bump`, `--base-spec`, `--relax-enum-additions`, `--auto-merge`, `--dispatch` | With `--pr`: see the inputs of [the Action](#github-action) |
 
 - The first generation of an SDK writes its package skeleton: manifest, README, error types.
 - The README's examples call operations of the spec (a retrieve, the first paginated list, a
@@ -205,7 +211,11 @@ change them. Pin it if you prefer, and let Dependabot's `github-actions` updates
 - Add `SDK_GITHUB_TOKEN` to every SDK repository too: `sdk-release.yml` uses it.
 - When the token expires within 30 days, `generate --pr` warns on each run.
 
-Without any, the Action fails with:
+Without any, the Action asks the perseid App's broker for a token, and fails when it can't get
+one: without `permissions: id-token: write`, with `no credential: give the job
+`permissions: id-token: write` for the perseid App, or set up your own App or token`, otherwise
+with the broker's reason. `perseid generate --pr` run in GitHub Actions outside the Action fails
+with:
 
 ```
 error: no token to open the SDK pull requests: run `perseid sync` to install the perseid App (the job
@@ -237,7 +247,7 @@ and asks first. If you decline, it prints the steps to do it by hand:
 | `--no-browser` | Prints URLs instead of opening them |
 
 Like `perseid sync`, it commits `sdk-ci.yml` and `sdk-release.yml` to the SDK repositories
-lacking them. Run
+where they are missing or outdated. Run
 `perseid app` again after adding an SDK repository: it installs the App there too. GitHub
 shows a private key only once, so it asks you to generate a new one on the App's settings page,
 checks it belongs to the App, stores it on the repositories lacking one, and offers to delete the
@@ -322,8 +332,8 @@ It plans two changes:
      opens the App's settings page, where you generate one. It takes the newest download, or the
      path you give, checks the key belongs to the App, stores it and offers to delete the file.
    - `token`: the `SDK_GITHUB_TOKEN` secret, a fine-grained token with Contents read and write on
-     the SDKs repository, which you paste (with `--yes`, from the `SDK_GITHUB_TOKEN` environment
-     variable). perseid checks it can see the SDKs repository.
+     the SDKs repository, which you paste, or which perseid takes from the `SDK_GITHUB_TOKEN`
+     environment variable when set (required with `--yes`). perseid checks it can see the SDKs repository.
 2. `.github/workflows/perseid-push.yml`, written in your clone for you to commit.
 
 - perseid asks before storing anything or opening the pull request. If you decline, it prints
@@ -349,6 +359,7 @@ fares, each problem with its fix.
 The `sdks.yml` that `perseid init` writes:
 
 ```yaml
+# Written by `perseid init`: regenerates the SDKs when the spec changes.
 name: SDKs
 
 on:
@@ -369,14 +380,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - if: hashFiles('openapi.json') != ''
-        uses: meteroid-oss/perseid@v0.6
+        uses: meteroid-oss/perseid@v0.15
         with:
           token: ${{ secrets.SDK_GITHUB_TOKEN }}
           app-id: ${{ vars.SDK_APP_ID }}
           app-private-key: ${{ secrets.SDK_APP_PRIVATE_KEY }}
 ```
 
-It pins the release line of the perseid that wrote it: `@v0.6` for 0.6.x. Before 1.0, a minor
+It pins the release line of the perseid that wrote it: `@v0.15` for 0.15.x. Before 1.0, a minor
 release may break. Run `perseid init` with a newer perseid to move to its line.
 
 The Action installs the perseid matching its own ref, then:
@@ -384,8 +395,8 @@ The Action installs the perseid matching its own ref, then:
 1. `perseid tools list --github-output` reads the SDKs of `perseid.toml`: the toolchains to set
    up (Rust, Go, .NET) and the repositories an App token must cover.
 2. `perseid tools install` downloads the pinned formatters and oasdiff.
-3. With `app-id`, it mints an App token for the repository holding `perseid.toml` and the SDK
-   repositories, with Contents and Pull requests write. Otherwise it uses `token`, and without
+3. With `app-id`, it mints an App token for the repository holding `perseid.toml`, the SDK
+   repositories and those of the targets, with Contents and Pull requests write. Otherwise it uses `token`, and without
    one, asks the perseid App's broker for a token of the same repositories.
 4. It runs `perseid generate --pr`, which commits the generated files on top of the current
    branch to `perseid/update`. It opens or updates a pull request in each repository holding
@@ -442,7 +453,8 @@ Otherwise git uses your own credentials.
 
 It can also run by hand from the default branch or a tag. Its `meteroid-oss/perseid/push` step:
 
-- clones the SDKs repository over SSH, pinned to GitHub's published host keys;
+- clones the SDKs repository over HTTPS with the step's token: the perseid App's, your App's, or
+  `SDK_GITHUB_TOKEN`;
 - commits the spec to the `spec` path of that repository's `perseid.toml`, with the message
   `spec: acme/api@a1b2c3d`, or `spec: acme/api@v1.4.0 (a1b2c3d)` for a release or tag;
 - records the commit and tag in `.perseid/source.json`.
@@ -450,7 +462,9 @@ It can also run by hand from the default branch or a tag. Its `meteroid-oss/pers
 An SDKs repository with several specs holds a `perseid.toml` per spec, each in its own folder:
 the step's `config` input (`--sdks-config`) names the one a spec goes to, such as
 `client/perseid.toml`, and the generating workflow runs with that folder as `working-directory`.
-Without it, the `perseid.toml` at the root, else the only one.
+Without it, the `perseid.toml` at the root, else the only one. `perseid connect` handles a root or
+single `perseid.toml` only: with several, add `config` to the push step of `perseid-push.yml` by
+hand.
 
 It skips the push when:
 
@@ -506,8 +520,8 @@ manual runs. The action builds the SDK and runs its tests, the generated ones an
 | SDK | Runs |
 |---|---|
 | Rust | `cargo test` |
-| TypeScript | `npm ci` (or `npm install`), `tsc --noEmit`, `npm test` |
-| Python | `pip install -e .` in a venv, `unittest` on `tests/` |
+| TypeScript | `npm ci` (or `npm install`), `tsc --noEmit`, `npm run test` when defined |
+| Python | `uv pip install -e .` in a venv, `unittest` on `tests/` when present |
 | Go | `go vet ./...`, `go test ./...` |
 | Java | `gradle build` (`./gradlew` when present) |
 | C# | `dotnet test` |
@@ -529,7 +543,8 @@ Every SDK has its own version, in its own manifest, and is released on its own.
   files and `.github/workflows/sdk-release.yml` at its root.
 - `perseid init` writes them for SDKs kept next to `perseid.toml`. The first pull request in an
   SDK repository carries them.
-- `release = false` in `perseid.toml` leaves them out.
+- `release = false` in `perseid.toml` leaves them out. A target then needs `after = "generate"`,
+  as nothing is released for it to wait for.
 - With `perseid.toml` in a folder, the files go at the root, and release-please packages are
   named by their path from the root (`api/typescript`).
 
@@ -541,7 +556,7 @@ Every SDK has its own version, in its own manifest, and is released on its own.
    in the commit as conventional commits, and every change oasdiff finds is listed, folded, in
    the description.
 2. Merging it, or any `fix:` or `feat:` commit touching an SDK, opens a release PR that bumps the
-   touched SDKs and their changelogs. Before 1.0, breaking changes bump the minor version.
+   touched SDKs and their changelogs. Before 1.0, breaking changes bump the minor version, and features the patch version.
 3. Merging the release PR tags each SDK and publishes it.
 
 Sizing the change:
@@ -581,12 +596,14 @@ folder, such as `api/go/v0.4.0`, as the module proxy expects.
 
 ### Publishing
 
-| Registry | Credential |
-|---|---|
-| npm, PyPI, crates.io | Trusted publishing (OIDC) |
-| NuGet | Trusted publishing (OIDC), with a `NUGET_USER` variable naming the policy's owner, or a `NUGET_API_KEY` secret |
-| Maven Central | A Central Portal token and a GPG key |
-| Go | The module proxy, nothing to set up |
+| Registry | Credential | First release |
+|---|---|---|
+| npm | Trusted publishing (OIDC) | An `NPM_TOKEN` secret: the package must exist before a trusted publisher can be added. Delete the token after |
+| crates.io | Trusted publishing (OIDC) | A `CARGO_REGISTRY_TOKEN` secret, as for npm |
+| PyPI | Trusted publishing (OIDC) | A pending publisher on PyPI, no token. The publish action's `pypi-token` input is not passed by `sdk-release.yml`: add it by hand to use a token |
+| NuGet | Trusted publishing (OIDC), with a `NUGET_USER` variable naming the policy's owner, or a `NUGET_API_KEY` secret | The same |
+| Maven Central | `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` (a Central Portal token), `GPG_SECRET_KEY` and `GPG_SECRET_KEY_PASSWORD` secrets | The same |
+| Go | The module proxy, nothing to set up | Nothing |
 
 Versions already on the registry are skipped, so re-running a failed job is safe. `perseid init`
 prints what each registry needs before the first release.
@@ -616,6 +633,7 @@ Notes:
 |---|---|---|
 | `app-id`, `app-private-key` | `SDK_APP_ID` variable, `SDK_APP_PRIVATE_KEY` secret | A GitHub App whose token, minted for this repository with Contents and Pull requests write, runs release-please |
 | `release-token` | `SDK_GITHUB_TOKEN` secret | The token for release-please without an App |
+| | | Without an App or `release-token`, the perseid App's token, when it is installed on this repository and the job has `id-token: write` |
 | `token` | | Otherwise, the default `GITHUB_TOKEN` |
 | `ci-workflows` | `SDK_CI_WORKFLOWS` variable, else `sdk-ci.yml` | Workflow files dispatched on the release PR branch when it was pushed with the default token |
 | `path` | the `path` of a manual run | A package to publish again, skipping release-please |

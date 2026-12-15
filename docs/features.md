@@ -21,7 +21,7 @@ new Acme({ apiKey: "sk_live_..." });
 new Acme({ tokenProvider: () => oauth.accessToken() });
 ```
 
-- Without a token, clients read `ACME_API_KEY`. `ACME_BASE_URL` overrides the base URL.
+- Without a token, clients read `ACME_API_KEY` (in Rust, `from_env()` does). `ACME_BASE_URL` overrides the base URL.
 - The prefix is the `name` in SCREAMING_SNAKE_CASE, or `env_prefix` under `[context]`.
 - A spec without `securitySchemes` sends `Authorization: Bearer <token>`.
 - A requirement naming a scheme `securitySchemes` does not declare fails generation, unless another
@@ -154,7 +154,7 @@ for await (const chunk of stream) process.stdout.write(chunk.delta);
 | Media type | SDK |
 |---|---|
 | `text/event-stream` response | An event stream: `for await`, `for`, `range`, `Stream`, `Iterable`, `await foreach` |
-| Binary response (`application/octet-stream`, `image/png`, `audio/mpeg`...) | Go, Java and C#: the body streamed as it arrives (`io.ReadCloser`, `InputStream`, `Stream`), or read whole in one call (`Bytes()`, `bytes()`, `ReadAsBytesAsync()`) or to a file. [Languages](languages.md) |
+| Binary response (`application/octet-stream`, `image/png`, `audio/mpeg`...) | Every SDK: the body streamed as it arrives, or read whole in one call (`bytes()`, `read()`, `Bytes()`, `ReadAsBytesAsync()`) or to a file. See below and [Languages](languages.md) |
 | `multipart/form-data` body | A typed `...Body` (keyword arguments in Python), with `Upload` files. List fields are one part per item |
 | `application/octet-stream` body | Bytes or a stream |
 | Any other media type (`image/png`, `text/plain`...) | Sent as given, with its media type |

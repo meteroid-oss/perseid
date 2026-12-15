@@ -64,11 +64,20 @@ Then build and test each SDK the way the `sdks` job of
 `npx tsc --noEmit && npm test`, `mypy --strict` and `unittest`, `go vet` and `go test`,
 `gradle build`, `dotnet build -warnaserror && dotnet test`.
 
-Two scripts cover runtime behavior. Both need perseid and the language's toolchain on the PATH.
+Three scripts cover runtime behavior. They need perseid and the language's toolchain on the PATH.
 
 ```sh
-tests/sdk/run.sh typescript                          # retries, middleware, webhooks, unions...
-tests/features/run.sh typescript /tmp/sdk/typescript # an SDK of features.yaml against the mock server
+tests/sdk/run.sh typescript                           # retries, middleware, webhooks, unions...
+tests/features/run.sh typescript /tmp/sdk/typescript  # an SDK of features.yaml against the mock server
+tests/workflows/run.sh typescript /tmp/sdk/typescript # an SDK of workflows.yaml: its Arazzo tests
+```
+
+The packs and packages have tests of their own:
+
+```sh
+PERSEID=$PWD/target/debug/perseid packs/cli/tests/run.sh   # the CLI pack, rendered against tests/acme
+PERSEID=$PWD/target/debug/perseid packs/mcp/tests/run.sh   # the MCP pack
+cd packages/perseid-docs && npm ci && npm run build && npm test   # same for packages/perseid-mcp
 ```
 
 ### Files to regenerate
@@ -92,13 +101,21 @@ files are generated:
 | `src/postprocessing.rs`, `src/format.rs`, `src/tools.rs` | Formatters and their pinned versions |
 | `src/scaffold.rs`, `src/init.rs` | `perseid init` and the files an SDK starts from |
 | `src/pr.rs`, `src/sizing.rs`, `src/changelog.rs` | `generate --pr`: pull requests, release size, changelogs |
+| `src/manifest.rs` | Adds the runtime dependencies an SDK's manifest lacks, on every generation |
+| `src/targets.rs`, `src/pack.rs` | [Targets](docs/ci.md#targets) and packs |
+| `src/docs.rs`, `src/docs_data.rs`, `src/samples.rs`, `src/codesamples.rs` | `api.md`, READMEs, `perseid docs-data` and code samples |
+| `src/arazzo/`, `src/arazzo.rs` | Arazzo workflows, as tests of every SDK |
+| `src/stainless.rs` | `perseid init --from stainless.yml` |
 | `src/github/` | `sync`, `app`, `connect`, `status` and the spec push |
 | `templates/<lang>/` | Jinja templates, rendered on every generation |
 | `runtime/<lang>/` | Runtime files copied into each SDK. `@@TOKENS@@` are replaced; `features/<name>/` is copied only when that feature is on |
 | `scaffold/<lang>/` | Files written on the first generation only: README, manifest, error types |
 | `scaffold/release/` | `sdk-ci.yml` and `sdk-release.yml` |
-| `action.yml`, `test/`, `publish/`, `release/`, `push/` | The GitHub Actions perseid's workflows use |
-| `tests/` | `cli.rs`, `github.rs`, `push.rs`; fixtures, mock server scenarios and runtime tests |
+| `action.yml`, `test/`, `publish/`, `release/`, `push/`, `report/` | The GitHub Actions perseid's workflows use |
+| `packs/cli/`, `packs/mcp/` | The built-in packs: a CLI over the Rust SDK, an MCP server over the TypeScript SDK |
+| `packages/perseid-docs/`, `packages/perseid-mcp/` | npm packages: the docs site, and the MCP server's runtime |
+| `npm/` | The `perseid` npm package, which downloads the binary |
+| `tests/` | `cli.rs`, `github.rs`, `push.rs`; fixtures, mock server scenarios, runtime tests, `workflows/` and the C# smoke program `csharp/` |
 | `docs/` | User docs |
 
 `build.rs` embeds `templates/`, `runtime/` and `scaffold/` in the binary, so a rebuild picks up
@@ -140,10 +157,12 @@ way in (`grep -rn csharp src`).
   comments, keywords, reserved names.
 - `src/postprocessing.rs`, `src/format.rs`, `src/tools.rs`: the formatter, pinned.
 - `src/scaffold.rs` and `scaffold/<lang>/`: the package skeleton and its release-please package.
+- `src/manifest.rs`: the runtime dependencies its manifest must hold.
+- `src/stainless.rs`: its target in `stainless.yml`.
 - `src/init.rs`, `src/github/mod.rs`: the prompt, and how to set up its registry.
 - `templates/<lang>/`, `runtime/<lang>/`: the SDK itself.
 - `test/action.yml`, `publish/action.yml`, `action.yml`: detecting, testing and publishing it.
-- `tests/sdk/<lang>/` and `tests/sdk/run.sh`, a smoke test in `tests/features/`, and the matrices
+- `tests/sdk/<lang>/` and `tests/sdk/run.sh`, a smoke test in `tests/features/`, `tests/workflows/run.sh`, and the matrices
   of `.github/workflows/github-actions.yml` and `real-world.yml`.
 - `README.md`, `docs/languages.md`, `.github/cover/cover.py`.
 

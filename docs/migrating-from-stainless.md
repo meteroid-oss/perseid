@@ -228,11 +228,12 @@ retry settings other than the defaults, other `environments`, and target setting
 |---|---|
 | npm | `[typescript] package` is the npm name |
 | PyPI | `[python] package` is both the import name and the PyPI name. If Stainless's `project_name` differed, set `name` in the SDK's `pyproject.toml` after the first generation: perseid doesn't rewrite it |
-| Go | The module path is `github.com/<repo>`. Set `[go] module` if yours ended in `/v2` or later |
+| Go | The module path is `github.com/<repo>`, or `[go] module`. Its `/vN` suffix follows the SDK's version on its own, so a 4.x SDK keeps `/v4`. See [Go](languages.md#go) |
 | Maven Central | The group is `[java] package`. Check `POM_ARTIFACT_ID` in `gradle.properties` after the first generation |
 | NuGet | `[csharp] package` is the root namespace and the package id |
 
-perseid writes package manifests once, then leaves them to you, like the README.
+perseid writes package manifests once, then leaves them to you, like the README, only adding the
+runtime dependencies they lack.
 
 ## Switch CI and releases
 
@@ -275,5 +276,5 @@ files without its `@generated` marker.
 | `stream: true` on a method | A `..._stream` twin method, `createStream()` |
 | Webhook `unwrap()` | The Standard Webhooks verifier, with `webhooks = true` |
 | Positional parameters set per method | Path parameters positional, the rest as one object or keywords |
-| Kotlin, Ruby, PHP, CLI, Terraform, MCP server | Not generated |
+| Kotlin, Ruby, PHP, Terraform | Not generated. The CLI and the MCP server are, as [packs](#when-to-switch) |
 | `x-stainless-*` extensions | Ignored: use `x-pagination` and `x-perseid-name` |

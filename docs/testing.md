@@ -10,6 +10,7 @@ perseid is tested in layers, from the generator to SDKs running against a server
 | [Schema-derived round trips](#schema-derived-round-trips) | `round_trips = true` | CI, every language |
 | [Workflows](#workflows) | `tests/fixtures/workflows/` | `tests/workflows/run.sh <language> <sdk-dir>` |
 | [Runtime tests](#runtime-tests) | `tests/sdk/<language>` | `tests/sdk/run.sh <language>` |
+| Packs and packages | `packs/*/tests/`, `packages/*/src/test/` | `packs/<pack>/tests/run.sh`, `npm test`; CI in `packs-cli.yml`, `packs-mcp.yml`, `docs-package.yml` |
 | [Real-world specs](#real-world-specs) | `real-world.yml` | Weekly, and on pull requests touching `src/`, `templates/` or `runtime/` |
 
 ## Cargo tests
@@ -20,16 +21,16 @@ perseid is tested in layers, from the generator to SDKs running against a server
 
 ## Edge fixtures
 
-`tests/fixtures/edge-*.yaml` (names, types, operations, security, unions, legacy 3.0 constructs,
-OpenAPI 3.2, Swagger 2.0) pile up constructs that are hard to generate:
+`tests/fixtures/edge-*.yaml` (names, types, operations, security, unions, nested resources,
+legacy 3.0 constructs, OpenAPI 3.2, Swagger 2.0) pile up constructs that are hard to generate:
 
 - keywords and punctuation as names, clashing enums and parameters;
 - recursive aliases, boolean schemas, nullable items;
 - cookie parameters, webhook-only specs.
 
 CI generates an SDK from each in every language, then compiles and type-checks it and runs its
-[generated tests](languages.md#tests), alongside `petstore`, `features`, `torture` and
-`realworld`.
+[generated tests](languages.md#tests), alongside `petstore`, `petstore-swagger2`, `features`,
+`torture`, `realworld`, `workflows` and Meteroid's own live spec.
 
 ## Mock server scenarios
 

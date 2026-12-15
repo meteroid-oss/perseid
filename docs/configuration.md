@@ -74,8 +74,7 @@ repo = "acme/docs"                  # the repository it writes to, through pull 
 path = "api"                        # the only folder perseid writes there, replaced whole
 after = "sdks"                      # once every SDK is released, or "generate": with the SDK PRs
 
-[targets.cli]                       # a pack: a program wrapping one SDK, in a repository of its own
-pack = "../packs/cli"   # the pack's folder, relative to perseid.toml
+[targets.cli]                       # the built-in pack `cli`: a program wrapping one SDK
 wraps = "rust"                      # the SDK it wraps, among `sdks`
 repo = "acme/acme-cli"
 # after = "rust"                    # once that SDK is released, by default
@@ -97,6 +96,8 @@ of every key with its description and allowed values.
 | `spec` | The OpenAPI document, a path relative to `perseid.toml` (`openapi.json` by default) or an `http(s)` URL |
 | `name` | The client name, in any form |
 | `sdks` | Among `rust`, `typescript`, `python`, `go`, `java`, `csharp` |
+| `overrides` | The folder of [ejected](customizing.md#ejected-templates) templates and runtime, `.perseid` by default |
+| `source` | Written by [`perseid connect`](ci.md#perseid-connect): the repository allowed to push the spec here with the perseid App, `{ repo, id, target_id }`. `--private` leaves `repo` out |
 | `[headers]` | Headers every request sends unless the client or the call sets them. `{info.version}` in a value is the spec's `info.version`: `Acme-Version = "{info.version}"` pins each SDK release to the API version it was generated from. Names are HTTP tokens, values printable ASCII without quotes or backslashes |
 | `idempotency_keys` | `true` when the API deduplicates POST requests by `Idempotency-Key`: the SDKs send one with every POST and retry them. `false` by default: a POST is only retried when the caller gives it a key, as replaying it could apply it twice. A 429 is retried for every method |
 
@@ -134,8 +135,8 @@ flow.
 | `path` | `"api"`, `"."` for a pack | The only folder perseid writes in `repo`. A `docs` target owns it: files it no longer writes there are deleted. A pack only replaces and deletes the files it generated, as `.perseid/generation.json` records them. Nothing outside it is touched |
 | `after` | `"sdks"`, the language of `wraps` for a pack | `"sdks"`: the pull request opens once every SDK generated from the current spec is released, with their versions. A language, such as `"rust"`: once that SDK is released, the one a pack wraps for a pack. `"generate"`: with the SDK pull requests, in the same run |
 | `kind` | the table's name | What the target writes |
-| `pack` | | The folder of a [pack](customizing.md#packs), relative to `perseid.toml`: the table is then a pack target, without `kind` |
-| `wraps` | required with `pack` | The SDK the pack wraps, among `sdks` and the languages its `pack.toml` lists |
+| `pack` | the table's name, for `[targets.cli]` and `[targets.mcp]` | A [pack](customizing.md#packs): a built-in one, `cli` or `mcp`, or the path of a folder relative to `perseid.toml`, such as `"./packs/mine"`. The table is then a pack target, without `kind` |
+| `wraps` | required for a pack, built-in ones included | The SDK the pack wraps, among `sdks` and the languages its `pack.toml` lists |
 
 The table's name is its kind, so `[targets.docs]` is a `docs` target. `kind` names it otherwise,
 for two targets of a kind:
@@ -152,15 +153,18 @@ path = "reference/api"
 | `docs` | `openapi.json`, the spec as perseid read it; `docs-data.json`, what [`perseid docs-data`](customizing.md#docs-data) prints for every SDK, with the `version` of each released SDK; `.gitattributes`, marking both as generated so GitHub collapses their diffs |
 | a pack (`pack`) | What its templates, runtime and scaffold render around the SDK it wraps, `.perseid/generation.json`, and `.perseid/openapi.json`, the spec it was generated from, which sizes the next pull request |
 
-A name or `kind` perseid doesn't know is an error. `pack` is a folder for now: a reference to a
-repository, such as `gh:acme/packs/cli@v0`, is an error. `after` other than
+Target names are lowercase letters, digits and dashes. `[targets.cli]` and `[targets.mcp]` name
+the built-in packs on their own; any other name or `kind` perseid doesn't know is an error. A
+`pack` without a `/` must be a built-in one, and a reference to a repository, such as
+`gh:acme/packs/cli@v0`, is an error. `after` other than
 `"generate"` needs the release workflows, so it can't go with `release = false`. A pack target
 can't share its folder with an SDK or another target: in the same repository, neither `path`
 may hold the other (`.` holds every folder).
 
 ## SDK defaults
 
-Each key is also a key of the [language tables](#language-tables), which override it for one SDK.
+Each key but `workflows`, `[resources]` and `[models]`, which are top level only, is also a key of
+the [language tables](#language-tables), which override it for one SDK.
 
 | Key | Default | Description |
 |---|---|---|
@@ -193,7 +197,7 @@ say so in their doc comment and in the API reference.
 |---|---|
 | `internal` | `true` also generates the `x-internal` operations |
 | `exclude` | Operation ids left out of every SDK. In a language table, of that SDK only |
-| `only` | The only operation ids generated, `x-internal` or not |
+| `only` | The only operation ids generated, `x-internal` or not. Not with `internal = true` |
 | `[pagination]` | [Pagination rules](features.md#pagination), one table or an array of tables |
 | `detect_pagination` | `false` leaves unpaged the Stripe- and OpenAI-style lists no rule matches, which perseid [detects](features.md#pagination) by default |
 
@@ -244,12 +248,12 @@ Keys of one language:
 |---|---|---|
 | `[typescript]` | `exports` | Modules re-exported from the entry point |
 | `[typescript]` | `int64` | Type of int64 values: `"number"` (default, exact up to 2^53), `"bigint"` or `"string"` |
-| `[typescript]` | `runtime` | `"server"` (default) or `"browser"`: in a browser, no `User-Agent`, request-id or retry-count header, which a CORS preflight would have to allow, and a `tokenProvider` is called again with `{ rejected }` on a 401 |
+| `[typescript]` | `runtime` | `"server"` (default) or `"browser"`: in a browser, no `User-Agent`, request-id or retry-count header, which a CORS preflight would have to allow. See [browsers](languages.md#browsers) |
 | `[typescript]` | `validate_responses` | `false` skips checking response bodies against their schema (`true` by default) |
 | `[go]` | `module` | Module path. `github.com/{repo}/{path}` by default |
 | `[csharp.context]` | `dependency_injection` | `true` adds an `IHttpClientFactory` integration |
 
-Without a `repo`, the Go module path comes from the `origin` remote or `[metadata] repository`.
+Without a `repo`, the Go module path comes from `[metadata] repository`, else the `origin` remote.
 Without either, `generate` warns and uses the kebab-case `name`.
 
 ## Method names

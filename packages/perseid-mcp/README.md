@@ -27,7 +27,7 @@ runs them.
 | `quickjsThreadsSandbox` (`perseid-mcp/node`) | Node | QuickJS in WebAssembly, a fresh runtime, in worker threads: a loop never blocks the server | ~2–5 ms |
 | `quickjsSandbox` (`perseid-mcp/quickjs`) | Workers, anywhere | the same, in process; on Workers, a loop is stopped by a count of interpreter checks, the clock standing still while code runs | ~2–5 ms (~15 ms on workerd) |
 | `dynamicWorkersSandbox` (`perseid-mcp/cloudflare`) | Workers Paid | a Dynamic Worker per script, full V8, no network, CPU bounded by Cloudflare; billed per script | — |
-| `remoteSandbox` (`perseid-mcp/node`) | Node | another container, `perseid-mcp runner`, holding no key | one HTTP exchange |
+| `remoteSandbox` (`--sandbox remote`, `MCP_RUNNER_URL`) | Node | another container, `perseid-mcp runner`, holding no key | one HTTP exchange |
 
 All enforce the same limits: time (30 s), memory (256 MB), API calls (100), logs (64 KB),
 messages (2 MB), and run a bounded number of scripts at once (`limitConcurrency`;

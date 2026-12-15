@@ -36,7 +36,7 @@ Two, as Stainless and Cloudflare serve large APIs, rather than one per operation
 The runtime is the npm package [`perseid-mcp`](../../packages/perseid-mcp): the generated server
 depends on it, so a fix to the sandbox or the transports reaches every server as a version bump.
 
-A script runs in [Deno](https://deno.com) with no permission at all: no network, no files, no
+By default a script runs in [Deno](https://deno.com) with no permission at all: no network, no files, no
 environment, no subprocesses. Its `client` is a proxy: each call goes to the host over stdio,
 and the host makes it with the SDK and the request's credentials. Only the SDK's operations are
 callable: neither its private members (`_client`) nor anything `search` does not list. The API key never enters the
@@ -49,7 +49,10 @@ sandbox, and nothing leaves it but the calls it asks for and the result it retur
   results longer than 60,000 characters fail, asking for less (`--max-chars`).
 - `--read-only` refuses every operation but GET and HEAD before it reaches the API.
 
-Deno comes from the `deno` npm package, or `DENO_PATH`, or the `PATH`.
+Deno comes from the `deno` npm package, or `DENO_PATH`, or the `PATH`. `--sandbox quickjs` runs
+scripts in QuickJS instead, and `--sandbox remote` in another container; on Cloudflare Workers,
+`MCP_SANDBOX` is `quickjs` or `dynamic-workers`. `--concurrency` (`MCP_CONCURRENCY`) bounds the
+scripts run at once. See the [sandboxes](../../packages/perseid-mcp#sandboxes) of `perseid-mcp`.
 
 ## Transports and credentials
 
@@ -76,7 +79,7 @@ for how the broker stores grants.
 |---|---|
 | `src/generated/api.ts` | The SDK's client, and the index of its operations and models `search` reads |
 | `package.json` | Generated: the server's version is the SDK's, and it depends on that version |
-| `src/main.ts`, `Dockerfile`, `.github/` | Written once, then yours |
+| `src/main.ts`, `src/worker.ts`, `wrangler.jsonc`, `Dockerfile`, `compose.yaml`, `tsconfig.json`, `.github/` | Written once, then yours: the Node server, the Cloudflare Worker and their deployment |
 
 Merging a regeneration pull request releases it: `release.yml` publishes the package when npm
 does not have its version yet (npm trusted publishing, else `NPM_TOKEN`), tags it, and pushes the

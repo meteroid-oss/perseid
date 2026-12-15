@@ -313,7 +313,18 @@ an `AcmeError` up front.
 | `maxRetries`, `retryScheduleInMs` | Retry count, or explicit delays |
 | `defaultHeaders`, `defaultQuery` | Sent with every request. A `null` header removes one the SDK sets |
 | `fetch`, `middleware`, `debug` | Custom `fetch`, [middleware](customizing.md#middleware), a summary of each request on stderr, prefixed with the npm package name |
-| `tokenProvider`, `clientId`, `clientSecret`, `oauthClientAuth`, `basicAuth`, `apiKeys` | [Credentials](features.md#authentication) |
+| `tokenProvider`, `clientId`, `clientSecret`, `oauthClientAuth`, `basicAuth`, `apiKeys` | [Credentials](features.md#authentication). `tokenProvider` receives `{ rejected }`, the token the API just refused with a 401, to return a renewed one |
+
+#### Browsers
+
+`runtime = "browser"` under `[typescript]` builds the SDK for browsers: it sends no `User-Agent`,
+request-id or retry-count header, which a CORS preflight would have to allow. To bundle only the
+resources a page uses, build a context and the resources on it rather than the client:
+
+```ts
+const ctx = createAcmeContext({ tokenProvider });
+const customers = new Customers(ctx);
+```
 
 ### Calls and options
 

@@ -178,7 +178,7 @@
       ]
     },
     "spec": {
-      "description": "The OpenAPI document (3.0 or 3.1, JSON or YAML) generated from: a path relative to perseid.toml, where `perseid connect` pushes it from another repository, or an http(s) URL.",
+      "description": "The OpenAPI document (Swagger 2.0 or OpenAPI 3.0 to 3.2, JSON or YAML) generated from: a path relative to perseid.toml, where `perseid connect` pushes it from another repository, or an http(s) URL.",
       "default": "openapi.json",
       "type": "string"
     },
@@ -370,7 +370,7 @@
           "type": "string"
         },
         "package": {
-          "description": "Go package name: the snake_case `name` by default.",
+          "description": "Go package name: the snake_case `name` without underscores by default.",
           "type": "string"
         },
         "path": {
@@ -474,7 +474,7 @@
           }
         },
         "package": {
-          "description": "Java package: `com.{name}` by default.",
+          "description": "Java package: `com.` and the snake_case `name` without underscores by default.",
           "type": "string"
         },
         "path": {
@@ -896,7 +896,7 @@
           ]
         },
         "pack": {
-          "description": "The folder of a pack, relative to perseid.toml: a program wrapping the SDK `wraps` names, rendered from the pack's templates against that SDK's model.",
+          "description": "A built-in pack (`cli`, `mcp`) or the path of a pack's folder relative to perseid.toml (`./packs/mine`): a program wrapping the SDK `wraps` names, rendered from the pack's templates against that SDK's model.",
           "type": "string"
         },
         "path": {
