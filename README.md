@@ -64,28 +64,78 @@ spec to.
 
 ## What your users get
 
+**An SDK in their language.** Lists page on their own, failed requests are retried, and each
+error status has its own type:
+
 ```ts
-const petstore = new Petstore({ apiKey: "sk_live_..." });
-for await (const pet of petstore.pets.list({ status: "available" })) console.log(pet.name); // every page
+import { Petstore, NotFoundError } from "petstore";
+
+const petstore = new Petstore(); // reads PETSTORE_API_KEY
+
+for await (const pet of petstore.pets.list({ status: "available" })) {
+  console.log(pet.name); // every page, fetched as the loop goes
+}
+
+try {
+  await petstore.pets.retrieve("pet_123");
+} catch (error) {
+  if (error instanceof NotFoundError) console.log(error.status, error.requestId);
+}
 ```
 
+<details>
+<summary>The same list in Python, Go, Rust, Java and C#</summary>
+
 ```python
-petstore = Petstore(api_key="sk_live_...")
-pets = petstore.pets.list(limit=10, status="available")
+petstore = Petstore()  # reads PETSTORE_API_KEY
+for pet in petstore.pets.list(status="available"):
+    print(pet.name)
+```
+
+```go
+client := petstore.New("", nil) // reads PETSTORE_API_KEY
+for pet, err := range client.Pets().ListAutoPaging(ctx, nil).All() { ... }
+```
+
+```rust
+let client = Petstore::from_env()?;
+let mut pets = client.pets().list(None).items();
+while let Some(pet) = pets.next().await { println!("{}", pet?.name); }
+```
+
+```java
+try (Petstore client = Petstore.fromEnv()) {
+    for (Pet pet : client.pets().list()) System.out.println(pet.name());
+}
 ```
 
 ```csharp
-using var petstore = new PetstoreClient("sk_live_...");
-var pets = await petstore.Pets.ListAsync(new() { Limit = 10, Status = PetStatus.Available });
+using var client = new PetstoreClient(); // reads PETSTORE_API_KEY
+await foreach (var pet in client.Pets.ListAsync()) Console.WriteLine(pet.Name);
 ```
 
+</details>
+
+**A command line**, installed with Homebrew, npm or a shell script:
+
 ```sh
-petstore pets list --limit 10 --status available --format json
+petstore auth login                     # once: the key goes to the OS keyring
+petstore pets list --status available   # a table on a terminal, JSON in a pipe
+petstore pets list --all --jq '.name'   # every page, through jq
 ```
+
+**An MCP server**, so Claude, ChatGPT or Cursor can use your API. Locally, in one line:
 
 ```sh
 claude mcp add petstore -e PETSTORE_API_KEY=sk_live_... -- npx -y petstore-mcp
 ```
+
+or hosted, with an OAuth sign-in, for claude.ai and ChatGPT connectors.
+
+**API docs that speak their SDK.** Signatures, parameter names and samples follow the language
+the reader picks:
+
+<p align="center"><img src=".github/docs-reference.gif" alt="perseid-docs: the same operation shown in TypeScript, Python, Go, Rust, Java and C#" width="100%"></p>
 
 ## Why perseid
 
