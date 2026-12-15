@@ -185,8 +185,10 @@ served at a URL is fetched daily. See [repository layouts](docs/ci.md#repository
 | `targets` | Write the [targets](docs/ci.md#targets) of `perseid.toml`: the CLI, the MCP server, a docs repository. `--out <dir>` previews, `--pr` opens pull requests. |
 | `docs-data` | Print how each SDK names and calls every operation, as JSON for a docs site. See [docs data](docs/customizing.md#docs-data). |
 | `inspect` | Print the model the templates receive, as JSON, with its `model_version`. |
-| `eject <lang>` | Copy the built-in templates and runtime of a language to `.perseid/` to edit them. |
+| `eject <lang> [files]` | Copy the built-in templates and runtime of a language to `.perseid/` to edit them. `--list` lists them. |
 | `tools list`, `tools install` | List or download the pinned formatters and oasdiff. |
+
+Every command reads `perseid.toml` from the current folder or its parents, or the file `-c <path>` names.
 
 ## Docs
 
