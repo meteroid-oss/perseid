@@ -4,7 +4,8 @@ import { withBase } from "perseid-docs/base-links";
 import SiteTitle from "virtual:starlight/components/SiteTitle";
 import Search from "virtual:starlight/components/Search";
 
-const topics = Astro.locals.starlightSidebarTopics?.topics ?? [];
+const hidden: string[] = config.hiddenTopics ?? [];
+const topics = (Astro.locals.starlightSidebarTopics?.topics ?? []).filter((t) => t.isCurrent || !hidden.includes(t.label));
 const local = (href: string) => withBase(href, config.format.base.replace(/\/+$/, ""));
 const navbar = config.navbar ?? {};
 ---

@@ -5,7 +5,8 @@ import { withBase } from "perseid-docs/base-links";
 import Icon from "../mintlify/Icon.astro";
 import ThemeToggle from "./ThemeToggle.astro";
 
-const topics = Astro.locals.starlightSidebarTopics?.topics ?? [];
+const hidden: string[] = config.hiddenTopics ?? [];
+const topics = (Astro.locals.starlightSidebarTopics?.topics ?? []).filter((t) => t.isCurrent || !hidden.includes(t.label));
 const local = (href: string) => withBase(href, config.format.base.replace(/\/+$/, ""));
 const anchors: { label: string; href: string; icon?: string }[] = config.anchors ?? [];
 ---

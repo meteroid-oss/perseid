@@ -20,6 +20,9 @@ export interface Topic {
   /** The sidebar of this topic: `"reference"` for the API reference's, `"reference:<id>"` for
    * the one of `references` with that `id`. */
   items: Sidebar | "reference" | `reference:${string}`;
+  /** Left out of the header until one of its pages is open, such as a legacy API reference that
+   * a page links to. */
+  hidden?: boolean;
 }
 
 /** Another API reference, such as a previous version of the API. */
@@ -283,6 +286,7 @@ export default function perseidDocs(options: PerseidDocsOptions): AstroIntegrati
                         contextual: options.contextual,
                         llms: options.llms,
                         appearance: options.appearance,
+                        hiddenTopics: (options.topics ?? []).filter((t) => t.hidden).map((t) => t.label),
                       })};`
                     : undefined,
               },
