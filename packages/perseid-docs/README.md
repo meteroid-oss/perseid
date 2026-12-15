@@ -63,6 +63,11 @@ it doesn't: operations show each type's fields where they use it, expanded at an
 Scalar and Stripe do, and each operation's Markdown lists the types it uses. A spec with
 hundreds of schemas then builds a page per operation and none per schema.
 
+## Icons
+
+`icon` takes a Tabler icon name, a Font Awesome one (Mintlify's default) for the common icons, or
+an image path such as `/images/stripe.svg`.
+
 ## Diagrams
 
 A ` ```mermaid ` code block renders as a diagram in the site's colours, light or dark. Mermaid
@@ -89,10 +94,13 @@ perseidDocs({
   topics: [
     { label: "Docs", link: "/", items: [/* ... */] },
     { label: "API Reference", link: "/api-reference", items: "reference" },
-    { label: "API v1", link: "/api-reference/v1", items: "reference:v1" },
+    { label: "API v1", link: "/api-reference/v1", items: "reference:v1", hidden: true },
   ],
 });
 ```
+
+`hidden: true` leaves a topic out of the header until one of its pages is open: link to it from a
+page instead, so an old version stays reachable without competing with the current one.
 
 It lives at `/api-reference/<id>` unless `base` says otherwise. Mintlify files the operations of
 every OpenAPI tab in one folder: `operationsBase: "api-reference"` keeps their URLs there, and

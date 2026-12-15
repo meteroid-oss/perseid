@@ -2,6 +2,8 @@
 // A Tabler icon by name, inlined: Mintlify's `icon` props, with `"icons": {"library": "tabler"}`.
 import { readFileSync } from "node:fs";
 import config from "virtual:perseid-docs/config";
+import { withBase } from "perseid-docs/base-links";
+import { FONT_AWESOME } from "./fa-icons";
 interface Props { name?: string | undefined; class?: string }
 type IconSet = { icons: Record<string, { body: string }>; aliases?: Record<string, { parent: string }> };
 
@@ -10,7 +12,9 @@ if (!g.__pdIcons && config.icons) g.__pdIcons = JSON.parse(readFileSync(config.i
 const set = g.__pdIcons;
 const { name, class: className } = Astro.props;
 const find = (n: string) => set?.icons[n] ?? set?.icons[set?.aliases?.[n]?.parent ?? ""];
-const icon = name && set ? (find(name) ?? find(`brand-${name}`)) : undefined;
+const image = name && /^(\/|https?:)/.test(name) ? withBase(name, config.format.base.replace(/\/+$/, "")) : undefined;
+const icon = name && set && !image ? (find(name) ?? find(`brand-${name}`) ?? find(FONT_AWESOME[name] ?? "")) : undefined;
 const svg = icon ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${icon.body}</svg>` : "";
 ---
 {svg && <span class:list={["pd-icon", className]} set:html={svg} aria-hidden="true" />}
+{image && <span class:list={["pd-icon", className]}><img src={image} alt="" loading="lazy" /></span>}
