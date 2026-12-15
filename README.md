@@ -1,29 +1,41 @@
 <p align="center"><img src=".github/cover.svg" alt="perseid: OpenAPI in, idiomatic SDKs out" width="100%"></p>
 
-# perseid
+<p align="center">
+  <a href="https://github.com/meteroid-oss/perseid/releases"><img src="https://img.shields.io/github/v/release/meteroid-oss/perseid" alt="Release"></a>
+  <a href="https://www.npmjs.com/package/perseid"><img src="https://img.shields.io/npm/v/perseid" alt="npm"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/meteroid-oss/perseid" alt="License: Apache-2.0"></a>
+  <a href="https://github.com/meteroid-oss/perseid/stargazers"><img src="https://img.shields.io/github/stars/meteroid-oss/perseid" alt="Stars"></a>
+</p>
 
-**Idiomatic SDKs, always in sync with your OpenAPI spec.**
+# perseid: the open-source OpenAPI SDK generator
 
-perseid generates Rust, TypeScript, Python, Go, Java and C# SDKs. When the spec changes, a GitHub
-Action regenerates them, opens a pull request, and releases them to their registries once you
-merge. It is one static binary, run in your CI. No account and no subscription: the perseid
-GitHub App only lends the workflows short-lived tokens, so no secret is stored.
+**Idiomatic SDKs, a CLI, an MCP server and API docs, from your OpenAPI spec, always in sync.**
 
-## Why perseid
+perseid turns an OpenAPI or Swagger spec into SDKs in Rust, TypeScript, Python, Go, Java and C#.
+From the same spec it also builds a command line, an MCP server for AI agents and an API reference
+site. When the spec changes, a GitHub Action regenerates them all, opens a pull request, and
+publishes them to npm, PyPI, crates.io, Maven Central, NuGet and the Go proxy once you merge.
 
-- **Code you would write by hand.** Resource namespaces, typed models and errors, iterators over
-  paginated lists. No `DefaultApi`, no `getPetsWithHttpInfo`.
-- **Your CI, your repositories.** Generation runs in a GitHub Actions job you can read. SDKs live
-  next to your API, in one SDKs repository, or in a repository per language.
-- **Releases included.** Each pull request is sized from the spec diff, so a breaking change asks
-  for a major bump. release-please tags each SDK and publishes it with trusted publishing.
-- **Your edits survive.** perseid only rewrites or deletes files it marked `@generated`.
-- **A docs site that speaks each SDK.** [`perseid-docs`](packages/perseid-docs) shows the API
-  reference in the reader's SDK language: signatures, names, samples and return types.
-- **A CLI and an MCP server too.** Built-in [packs](docs/ci.md#targets) wrap the SDKs: a command
-  line over the Rust SDK, with a local MCP server, and an MCP server in code mode over the
-  TypeScript SDK, for npm, Docker, Cloudflare Workers or Claude Desktop. Each lives in a
-  repository of its own and follows the spec like the SDKs.
+It is one static binary, run in your CI, under Apache-2.0. No account, no subscription, no price
+per SDK or per endpoint: a self-hosted alternative to Stainless, Speakeasy and Fern.
+
+> **Coming from Stainless?** Stainless closed its SDK generator to new customers in May 2026.
+> `npx perseid init --from stainless.yml` reads your config, and the SDKs keep a similar call style.
+> See [migrating from Stainless](docs/migrating-from-stainless.md).
+
+## One spec in, everything your API needs out
+
+| Output | What it is |
+|---|---|
+| [**SDKs**](docs/languages.md) | Rust, TypeScript, Python (sync and async), Go, Java and C#. Resource namespaces, typed models and errors, pagination, retries, streaming, webhooks |
+| [**CLI**](packs/cli) | A command per operation, `acme customers list --limit 10`, with OAuth login, profiles, table, JSON or YAML output and `--dry-run`. Shipped with installers for the shell, PowerShell, Homebrew and npm |
+| [**MCP server, code mode**](packs/mcp) | A hosted MCP server over the TypeScript SDK, for claude.ai, ChatGPT and other web clients: a model searches the SDK and runs scripts against it in a sandbox. As an npm package, a Docker image, a Cloudflare Worker or a Claude Desktop bundle |
+| [**MCP server, local**](packs/cli#mcp-server) | `acme mcp`, a tool per operation, for Claude Code, Cursor and other clients with a shell |
+| [**Docs site**](packages/perseid-docs) | An Astro API reference that shows each operation in the reader's SDK language, with `llms.txt` for agents. Imports Mintlify sites and keeps their URLs |
+| [**Tests**](docs/workflows.md) | A test per operation in every SDK, and Arazzo workflows run against a live server |
+
+Each output lives in a repository of its own, or next to your API, and follows the spec like the
+SDKs do.
 
 ## Quick start
 
@@ -37,16 +49,6 @@ npx perseid sync   # install the perseid App on this repository and the SDK repo
 
 Commit and push what perseid wrote: the `SDKs` workflow then opens a pull request with every SDK.
 
-Rather keep perseid out of your API repository? Run it from a
-[separate SDKs repository](docs/ci.md#a-separate-sdks-repository) that your API repo pushes the
-spec to.
-
-The [perseid App](https://github.com/apps/perseid-sdks) has Contents and Pull requests access to
-the repositories you select. Each run
-trades its GitHub OIDC token for an App token covering its repositories for an hour, so nothing
-is stored. Rather keep the key yourself? `npx perseid app` creates a GitHub App of your own, or
-set a [fine-grained token](docs/ci.md#tokens) as the `SDK_GITHUB_TOKEN` secret.
-
 To see the SDKs before pushing anything:
 
 ```sh
@@ -56,22 +58,113 @@ npx perseid generate --out /tmp/sdks   # every SDK in /tmp/sdks/<language>
 perseid also installs with `curl -fsSL https://sh.meteroid.com/perseid | sh`
 or runs as the `ghcr.io/meteroid-oss/perseid` image. Linux and macOS, x64 and arm64.
 
+Rather keep perseid out of your API repository? Run it from a
+[separate SDKs repository](docs/ci.md#a-separate-sdks-repository) that your API repo pushes the
+spec to.
+
 ## What your users get
 
+**An SDK in their language.** Lists page on their own, failed requests are retried, and each
+error status has its own type:
+
 ```ts
-const petstore = new Petstore({ apiKey: "sk_live_..." });
-const pets = await petstore.pets.list({ limit: 10, status: "available" });
+import { Petstore, NotFoundError } from "petstore";
+
+const petstore = new Petstore(); // reads PETSTORE_API_KEY
+
+for await (const pet of petstore.pets.list({ status: "available" })) {
+  console.log(pet.name); // every page, fetched as the loop goes
+}
+
+try {
+  await petstore.pets.retrieve("pet_123");
+} catch (error) {
+  if (error instanceof NotFoundError) console.log(error.status, error.requestId);
+}
 ```
 
+<details>
+<summary>The same list in Python, Go, Rust, Java and C#</summary>
+
 ```python
-petstore = Petstore(api_key="sk_live_...")
-pets = petstore.pets.list(limit=10, status="available")
+petstore = Petstore()  # reads PETSTORE_API_KEY
+for pet in petstore.pets.list(status="available"):
+    print(pet.name)
+```
+
+```go
+client := petstore.New("", nil) // reads PETSTORE_API_KEY
+for pet, err := range client.Pets().ListAutoPaging(ctx, nil).All() { ... }
+```
+
+```rust
+let client = Petstore::from_env()?;
+let mut pets = client.pets().list(None).items();
+while let Some(pet) = pets.next().await { println!("{}", pet?.name); }
+```
+
+```java
+try (Petstore client = Petstore.fromEnv()) {
+    for (Pet pet : client.pets().list()) System.out.println(pet.name());
+}
 ```
 
 ```csharp
-using var petstore = new PetstoreClient("sk_live_...");
-var pets = await petstore.Pets.ListAsync(new() { Limit = 10, Status = PetStatus.Available });
+using var client = new PetstoreClient(); // reads PETSTORE_API_KEY
+await foreach (var pet in client.Pets.ListAsync()) Console.WriteLine(pet.Name);
 ```
+
+</details>
+
+**A command line**, installed with Homebrew, npm or a shell script:
+
+```sh
+petstore auth login                     # once: the key goes to the OS keyring
+petstore pets list --status available   # a table on a terminal, JSON in a pipe
+petstore pets list --all --jq '.name'   # every page, through jq
+```
+
+**An MCP server**, so Claude, ChatGPT or Cursor can use your API. Locally, in one line:
+
+```sh
+claude mcp add petstore -e PETSTORE_API_KEY=sk_live_... -- npx -y petstore-mcp
+```
+
+or hosted, with an OAuth sign-in, for claude.ai and ChatGPT connectors.
+
+**API docs that speak their SDK.** Signatures, parameter names and samples follow the language
+the reader picks. Here, Meteroid's own API:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/docs-dark.gif">
+  <img src=".github/docs-light.gif" alt="perseid-docs: Meteroid's ingest endpoint shown in TypeScript, Python, Go, Rust, Java and C#" width="100%">
+</picture>
+
+## Why perseid
+
+- **Code you would write by hand.** Resource namespaces, typed models and errors, iterators over
+  paginated lists. No `DefaultApi`, no `getPetsWithHttpInfo`.
+- **Your CI, your repositories.** Generation runs in a GitHub Actions job you can read. No vendor
+  holds your spec or your release keys.
+- **Releases included.** Each pull request is sized from the spec diff, so a breaking change asks
+  for a major bump. release-please tags each SDK and publishes it with trusted publishing.
+- **Your edits survive.** perseid only rewrites or deletes files it marked `@generated`.
+- **Your license on the output.** Each SDK gets the license you set, never AGPL.
+- **No stored secret.** The perseid GitHub App lends each workflow run a token for an hour, in
+  exchange for its OIDC token.
+
+## perseid next to the others
+
+| | perseid | Stainless | Speakeasy | Fern | openapi-generator |
+|---|---|---|---|---|---|
+| License | Apache-2.0 | Proprietary | AGPL-3.0 or commercial | Apache-2.0 generators, proprietary platform | Apache-2.0 |
+| Runs in | Your GitHub Actions | Closed to new customers | Your CI, or their platform | Fern's cloud, or yours on Enterprise | Anywhere |
+| Price | Free | Closed | Free if your SDKs are AGPL, else on quote | Free tier, then per SDK | Free |
+| Idiomatic resources and pagination | Yes | Yes | Yes | Yes | No: a class per tag, no pagination |
+| CLI, MCP server, docs site | All three | All three, before closing | CLI, MCP server | CLI, docs | Docs |
+| Major bumps from the spec diff | Yes, with oasdiff | On Enterprise | No: from `info.version` | Autorelease, in early access | No |
+
+Details, sources, and where others are ahead: [comparison](docs/comparison.md).
 
 ## Features
 
@@ -84,9 +177,9 @@ var pets = await petstore.Pets.ListAsync(new() { Limit = 10, Status = PetStatus.
 | Models | Enums and unions that keep values the SDK does not know, unknown properties sent back |
 | Webhooks | An opt-in [Standard Webhooks](https://www.standardwebhooks.com) verifier in every language |
 | Tests | A test per operation in every SDK, run in process against the response the spec declares, and [Arazzo workflows](docs/workflows.md) run against a live server |
-| Docs | An `api.md` per SDK, regenerated with the code, and a README calling your API's own operations |
+| Docs | An `api.md` per SDK, a README calling your API's own operations, and a [docs site](packages/perseid-docs) in every SDK language |
 | Specs | Swagger 2.0, OpenAPI 3.0, 3.1 and 3.2, external `$ref`s, parameter styles, nullable and recursive schemas, webhook-only specs |
-| Customizing | Middleware, resource snippets, ejectable templates |
+| Customizing | Middleware, resource snippets, ejectable templates, [packs](docs/customizing.md#packs) of your own |
 | CI | `perseid generate --check` fails when the SDKs drift from the spec |
 
 ## How it works
@@ -102,22 +195,22 @@ var pets = await petstore.Pets.ListAsync(new() { Limit = 10, Status = PetStatus.
           │
           ▼
  sdk-release.yml ─ release-please PR ← you merge ─ tag ─ publish to npm, PyPI, crates.io…
+          │
+          ▼
+ targets ─ the CLI, the MCP server and the docs follow the released SDKs
 ```
 
 `perseid init` and `perseid sync` write three workflows, with your own credentials:
 
-- `sdks.yml` runs the `meteroid-oss/perseid` Action when the spec changes. It installs perseid
-  and the pinned formatters, then runs `perseid generate --pr`, which commits the SDKs to the
-  `perseid/update` branch and opens or updates one pull request per repository, split per SDK
-  when an update of several is too large for release-please.
-- `sdk-ci.yml`, in each repository holding SDKs, builds each SDK a pull request or push changes
-  and runs its tests.
-- `sdk-release.yml`, in each repository holding SDKs, runs release-please on merge and publishes
-  each released SDK from the `release` environment.
+- `sdks.yml` runs the `meteroid-oss/perseid` Action when the spec changes, and opens or updates
+  one pull request per repository holding SDKs.
+- `sdk-ci.yml` builds and tests each SDK a pull request or push changes.
+- `sdk-release.yml` runs release-please on merge and publishes each released SDK.
 
-`sdks.yml` is pinned to the release line of the perseid that wrote it, such as
-`meteroid-oss/perseid@v0.6`: run `perseid init` again to refresh it. `sdk-ci.yml` and
-`sdk-release.yml` follow `@v0`, so they rarely change.
+The [perseid App](https://github.com/apps/perseid-sdks) has Contents and Pull requests access to
+the repositories you select. Rather keep the key yourself? `npx perseid app` creates a GitHub App
+of your own, or set a [fine-grained token](docs/ci.md#tokens) as the `SDK_GITHUB_TOKEN` secret.
+See [CI and releases](docs/ci.md).
 
 ## Where the SDKs live
 
@@ -129,15 +222,8 @@ var pets = await petstore.Pets.ListAsync(new() { Limit = 10, Status = PetStatus.
 | One repository per language | `repo = "acme/api-{lang}"` | `acme/api-typescript`, `acme/api-python` |
 | One SDKs repository | `repo = "acme/api-sdks"` | `acme/api-sdks`, a folder per language |
 
-- perseid never creates repositories: `gh repo create acme/api-typescript`, then `perseid sync`
-  installs the App there and commits its CI and release workflows.
-- Spec in another repository? Run `perseid init` and `perseid sync` in the SDKs repository, then
-  `npx perseid connect acme/api-sdks` in the API repository. It writes a workflow pushing the
-  spec, and opens a pull request naming the API repository as the `source` of `perseid.toml`:
-  the API repository needs no App and no secret.
-- A spec served at a URL needs no `connect`: `sdks.yml` fetches it daily.
-
-See [repository layouts](docs/ci.md#repository-layouts).
+A spec in another repository is pushed with `npx perseid connect acme/api-sdks`, and a spec
+served at a URL is fetched daily. See [repository layouts](docs/ci.md#repository-layouts).
 
 ## Commands
 
@@ -149,15 +235,13 @@ See [repository layouts](docs/ci.md#repository-layouts).
 | `connect <owner/repo>` | In the API repository: push the spec to the SDKs repository. |
 | `app` | Set up a GitHub App of your own instead of the perseid App. |
 | `status` | Check the setup: secrets, workflows, last spec pushed, open pull requests, last runs. |
-| `inspect` | Print the model the templates receive, as JSON, with its `model_version`. |
+| `targets` | Write the [targets](docs/ci.md#targets) of `perseid.toml`: the CLI, the MCP server, a docs repository. `--out <dir>` previews, `--pr` opens pull requests. |
 | `docs-data` | Print how each SDK names and calls every operation, as JSON for a docs site. See [docs data](docs/customizing.md#docs-data). |
-| `targets` | Write the [targets](docs/ci.md#targets) of `perseid.toml`, such as the spec and docs data of a docs repository, or a [pack](docs/customizing.md#packs) wrapping an SDK, such as a CLI. `--out <dir>` previews, `--pr` opens pull requests. |
-| `eject <lang>` | Copy the built-in templates and runtime of a language to `.perseid/` to edit them. |
+| `inspect` | Print the model the templates receive, as JSON, with its `model_version`. |
+| `eject <lang> [files]` | Copy the built-in templates and runtime of a language to `.perseid/` to edit them. `--list` lists them. |
 | `tools list`, `tools install` | List or download the pinned formatters and oasdiff. |
 
-`generate --pr` also takes `--bump`, `--auto-merge` and `--dispatch`, described in
-[CI and releases](docs/ci.md#github-action). It runs on your machine too, without the `gh` CLI. It
-signs in with `GH_TOKEN`, `GITHUB_TOKEN`, the token `gh` stores, or a browser login.
+Every command reads `perseid.toml` from the current folder or its parents, or the file `-c <path>` names.
 
 ## Docs
 
@@ -166,19 +250,20 @@ signs in with `GH_TOKEN`, `GITHUB_TOKEN`, the token `gh` stores, or a browser lo
 - [Languages](docs/languages.md): what each SDK looks like
 - [Auth, pagination, streaming, raw responses and encoding](docs/features.md)
 - [Workflows](docs/workflows.md): Arazzo workflows as tests of every SDK, against a live server
-- [Customizing](docs/customizing.md): handwritten code, middleware, snippets, templates, webhooks
-- [Testing](docs/testing.md): how perseid itself is tested, for contributors
+- [Customizing](docs/customizing.md): handwritten code, middleware, snippets, templates, webhooks, packs
+- [CLI pack](packs/cli): a command line and a local MCP server over the Rust SDK
+- [MCP pack](packs/mcp) and [`perseid-mcp`](packages/perseid-mcp): an MCP server in code mode over the TypeScript SDK
+- [`perseid-docs`](packages/perseid-docs): the docs site
 - [Migrating from Stainless](docs/migrating-from-stainless.md): `perseid init --from stainless.yml`, and what changes for your users
 - [Comparison](docs/comparison.md): perseid next to Stainless, Fern, Speakeasy, Scalar, openapi-generator and Kiota
+- [Testing](docs/testing.md): how perseid itself is tested, for contributors
 
 ## Status
 
-perseid reads Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2, in JSON or YAML. Swagger 2.0 is converted
-to OpenAPI 3 in memory, with no conversion step of your own.
-
-It generates the [Meteroid SDKs](https://github.com/search?q=org%3Ameteroid-oss+sdk&type=repositories). SDKs from the
+perseid generates the [Meteroid SDKs](https://github.com/search?q=org%3Ameteroid-oss+sdk&type=repositories). SDKs from the
 Stripe, GitHub, OpenAI, Twilio, DigitalOcean and Linode specs compile in every language, with one
-operation excluded on Stripe and on OpenAI.
+operation excluded on Stripe and on OpenAI. It is before 1.0: its configuration and output can
+still change between minor versions, with the changes listed in the [changelog](CHANGELOG.md).
 
 A construct no SDK can express is skipped or typed as untyped JSON, with a warning naming the
 operation or schema. Names that clash fail generation, listed together. Leave an operation out
@@ -190,7 +275,7 @@ perseid started as a fork of [Svix's openapi-codegen](https://github.com/svix/op
 
 Bug reports with a spec attached, fixes and features are welcome. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the tests, and how a change reaches all six
-languages.
+languages. If perseid saves you a vendor bill, a star helps others find it.
 
 ## License
 
