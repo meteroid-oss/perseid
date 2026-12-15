@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.6](https://github.com/meteroid-oss/perseid/compare/v0.15.5...v0.15.6) (2026-12-15)
+
+
+### Bug Fixes
+
+* **perseid-docs:** sidebar subgroups as items, Font Awesome and image icons, hidden topics ([#150](https://github.com/meteroid-oss/perseid/issues/150)) ([868bee2](https://github.com/meteroid-oss/perseid/commit/868bee219154a70e87e9bfb6ce8f7c97a340f8cd))
+
 ## [0.15.5](https://github.com/meteroid-oss/perseid/compare/v0.15.4...v0.15.5) (2026-12-13)
 
 
