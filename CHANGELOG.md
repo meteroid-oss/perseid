@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.7](https://github.com/meteroid-oss/perseid/compare/v0.15.6...v0.15.7) (2026-12-17)
+
+
+### Features
+
+* **perseid-mcp:** tools of the server's own and MCP Apps views, next to search and execute ([#153](https://github.com/meteroid-oss/perseid/issues/153)) ([6d76918](https://github.com/meteroid-oss/perseid/commit/6d7691836550411b14858fe320cfcfa4b36ed34b))
+
 ## [0.15.6](https://github.com/meteroid-oss/perseid/compare/v0.15.5...v0.15.6) (2026-12-15)
 
 
