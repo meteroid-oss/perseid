@@ -19,7 +19,7 @@ import { {{ sdk.client_name }} } from "{{ sdk.npm_package }}";
 
 import type { Api } from "perseid-mcp";
 
-export const api: Api = {
+export const api: Api<{{ sdk.client_name }}> = {
   name: {{ sdk.client_name | tojson }},
   server: {{ (sdk.npm_package ~ "-mcp") | tojson }},
   version: {{ pack.sdk.version | tojson }},
@@ -72,7 +72,7 @@ export const api: Api = {
   },
   "dependencies": {
     {{ sdk.npm_package | tojson }}: {{ pack.sdk.version | tojson }},
-    "perseid-mcp": "^0.1.0"
+    "perseid-mcp": "^0.2.0"
   },
   "optionalDependencies": {
     "deno": "^2.9.6"

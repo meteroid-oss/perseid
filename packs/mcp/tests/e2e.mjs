@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
@@ -110,7 +110,7 @@ test("search finds methods with the declarations of their types", { timeout: 60_
   try {
     assert.match(server.init.result.instructions, /^Quantities are counts of items in stock\./);
     const { result } = await server.request("tools/list");
-    assert.deepEqual(result.tools.map((t) => t.name), ["search", "execute"]);
+    assert.deepEqual(result.tools.map((t) => t.name), ["search", "execute", "show_thing", "create_thing"]);
     const found = await text(server, "list things");
     assert.match(found, /^## client\.things\.list\(options\?: ThingsListOptions\): PagePromise<ThingList, Thing>/);
     assert.match(found, /export interface ThingsListOptions \{[\s\S]*limit\?: number/);
@@ -121,6 +121,40 @@ test("search finds methods with the declarations of their types", { timeout: 60_
   } finally {
     server.close();
   }
+});
+
+test("the server's own tools call the API, and show their results in their views", { timeout: 60_000 }, async () => {
+  const server = await connected();
+  try {
+    const { result } = await server.request("tools/list");
+    const show = result.tools.find((t) => t.name === "show_thing");
+    assert.deepEqual(show._meta, { ui: { resourceUri: "ui://acme-mcp/thing" } });
+    const shown = await server.request("tools/call", { name: "show_thing", arguments: { id: "th_1" } });
+    assert.equal(shown.result.content[0].text, "Widget");
+    assert.equal(shown.result.structuredContent.thing.id, "th_1");
+    const view = await server.request("resources/read", { uri: "ui://acme-mcp/thing" });
+    assert.equal(view.result.contents[0].mimeType, "text/html;profile=mcp-app");
+    assert.equal(view.result.contents[0].text, "<!doctype html><title>thing</title>");
+    const denied = await call(server, "execute", { code: `return await client.things.delete("th_1");` });
+    assert.match(denied.json.error, /client\.things\.delete is not run by execute: the user approves it/);
+    const created = await server.request("tools/call", { name: "create_thing", arguments: { name: "Lamp" } });
+    assert.equal(created.result.isError, undefined);
+  } finally {
+    server.close();
+  }
+});
+
+test("the bundle's manifest lists the tools the model sees", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mcpb-"));
+  const cli = join(dirname(SERVER), "../node_modules/perseid-mcp/dist/cli.js");
+  const out = join(dir, "manifest.json");
+  await new Promise((resolve, reject) =>
+    spawn("node", [cli, "mcpb", join(dirname(SERVER), "generated/api.js"), "--out", out], { stdio: "inherit" }).on("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error(`mcpb exited with ${code}`)),
+    ),
+  );
+  const manifest = JSON.parse(await readFile(out, "utf8"));
+  assert.deepEqual(manifest.tools.map((t) => t.name), ["search", "execute", "show_thing"]);
 });
 
 test("execute runs a script against the API, pages and errors included", { timeout: 60_000 }, async () => {

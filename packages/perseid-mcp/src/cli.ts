@@ -3,8 +3,8 @@
 // Worker to bundle: it has no files to read them from at run time.
 // `perseid-mcp runner`: runs scripts for servers started with `--sandbox remote`.
 // `perseid-mcp mcpb <api.js> --out manifest.json`: the manifest of the server's MCP bundle.
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -14,6 +14,7 @@ import { packageSources } from "./node.js";
 import { serveRunner } from "./runner.js";
 import { limitConcurrency } from "./sandbox/index.js";
 import type { Api } from "./server.js";
+import type { Tool } from "./tools.js";
 
 const USAGE = `Usage: perseid-mcp sources <dist/generated/api.js> --out <file.json>
        perseid-mcp runner [--port 8090] [--host 0.0.0.0] [--sandbox deno|quickjs]
@@ -27,7 +28,8 @@ holds no API key: their calls go back to the server. Requests must bring MCP_RUN
 
 mcpb: writes the manifest.json of the server's MCP bundle (.mcpb), for Claude Desktop and the
 clients installing bundles: the server on Node, scripts in QuickJS (no Deno to ship), the API
-key asked for at install.
+key asked for at install. Its tools are search, execute, and the \`tools\` that the server's
+tools.js exports, next to generated/.
 `;
 
 async function main(argv: string[]): Promise<void> {
@@ -61,7 +63,9 @@ async function main(argv: string[]): Promise<void> {
   const url = pathToFileURL(resolve(module)).href;
   const { api } = (await import(url)) as { api: Api };
   if (command === "mcpb") {
-    writeFileSync(values.out, JSON.stringify(manifest(api), null, 2) + "\n");
+    const own = resolve(dirname(module), "..", "tools.js");
+    const { tools = [] } = existsSync(own) ? ((await import(pathToFileURL(own).href)) as { tools?: Tool[] }) : {};
+    writeFileSync(values.out, JSON.stringify(manifest(api, tools), null, 2) + "\n");
     process.stderr.write(`the MCP bundle manifest of ${api.server} ${api.version} in ${values.out}\n`);
     return;
   }
@@ -80,7 +84,7 @@ async function main(argv: string[]): Promise<void> {
 }
 
 /** The MCP bundle manifest (spec 0.3) of the server of `api`. */
-function manifest(api: Api) {
+function manifest(api: Api, tools: Tool[]) {
   return {
     manifest_version: "0.3",
     name: api.server,
@@ -103,6 +107,7 @@ function manifest(api: Api) {
     tools: [
       { name: "search", description: `Search the ${api.name} SDK's methods and the types they take and return` },
       { name: "execute", description: `Run a script against the ${api.name} API, its calls made with your key` },
+      ...tools.filter((t) => t.visibility?.includes("model") ?? true).map((t) => ({ name: t.name, description: t.description })),
     ],
     user_config: {
       api_key: { type: "string", title: `${api.name} API key`, description: `Your ${api.name} API key`, sensitive: true, required: true },

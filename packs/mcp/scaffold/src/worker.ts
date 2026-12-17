@@ -5,5 +5,6 @@ import { mcpWorker } from "perseid-mcp/cloudflare";
 
 import { api } from "./generated/api.js";
 import sources from "./generated/sources.json";
+import { apps, deny, tools } from "./tools.js";
 
-export default mcpWorker(api, { sources });
+export default mcpWorker(api, { sources, tools, apps, deny });

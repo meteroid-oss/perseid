@@ -24,9 +24,10 @@ import { memoryStore } from "./oauth/store.js";
 import { DEFAULT_LIMITS, limitConcurrency, type Sandbox } from "./sandbox/index.js";
 import { denoSandbox } from "./sandbox/deno.js";
 import type { Sources } from "./search.js";
-import { createServer, DEFAULT_MAX_CHARS, type Api, type Options } from "./server.js";
+import { checkOptions, createServer, DEFAULT_MAX_CHARS, type Api, type Options } from "./server.js";
+import type { Extras } from "./tools.js";
 
-const USAGE = (api: Api) => `Usage: ${api.server} [--port N] [options]
+const USAGE = <C>(api: Api<C>) => `Usage: ${api.server} [--port N] [options]
 
 Serves the ${api.name} API to MCP clients in code mode: a search tool over its TypeScript SDK,
 and an execute tool running scripts against it in a sandbox.
@@ -64,16 +65,18 @@ Options:
                       else per CPU: 2 with deno, 1 with quickjs, 4 with remote)
 `;
 
-export interface NodeOptions {
+export interface NodeOptions<C = unknown> extends Extras<C> {
   /** The SDK's sources `search` quotes: by default, its package as resolved from here. */
   sources?: Sources;
   /** Where scripts run: Deno by default. */
   sandbox?: Sandbox;
   /** How HTTP requests authenticate, given the parsed options: by default an API key each, or
    * what --oauth and --authorization-server ask for. */
-  auth?: (api: Api, fallback: string | undefined) => Auth;
+  auth?: (api: Api<C>, fallback: string | undefined) => Auth;
   /** --oauth: checks a key on the consent page, by calling the API with it. */
   validate?: (apiKey: string) => Promise<string | undefined>;
+  /** Operations `execute` refuses, each with what to use instead: see `Options.deny`. */
+  deny?: Record<string, string>;
 }
 
 function required(name: string, by: string): string {
@@ -82,7 +85,7 @@ function required(name: string, by: string): string {
   return value;
 }
 
-export async function main(api: Api, argv: string[], node: NodeOptions = {}): Promise<void> {
+export async function main<C>(api: Api<C>, argv: string[], node: NodeOptions<C> = {}): Promise<void> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -117,7 +120,10 @@ export async function main(api: Api, argv: string[], node: NodeOptions = {}): Pr
   const env = (name: string) => process.env[`${api.envPrefix}_${name}`] || undefined;
   const concurrencyText = values.concurrency ?? (process.env.MCP_CONCURRENCY || undefined);
   const concurrency = concurrencyText === undefined ? undefined : number("concurrency", concurrencyText, 1);
-  const options: Options = {
+  const options: Options<C> = {
+    tools: node.tools,
+    apps: node.apps,
+    deny: node.deny,
     sandbox: node.sandbox ?? (await sandbox(values.sandbox ?? process.env.MCP_SANDBOX, concurrency)),
     sources: node.sources ?? packageSources(api.corpus.package),
     baseURL: values["base-url"] ?? env("BASE_URL"),
@@ -129,6 +135,7 @@ export async function main(api: Api, argv: string[], node: NodeOptions = {}): Pr
     },
     maxChars: number("max-chars", values["max-chars"], DEFAULT_MAX_CHARS),
   };
+  checkOptions(api, options);
   const port = values.port ?? (process.env.PORT || undefined);
   if (port === undefined) {
     serveStdio(() => createServer(api, { ...options, apiKey: env("API_KEY") }), { transport: drainingStdio() });

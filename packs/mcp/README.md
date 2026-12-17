@@ -31,6 +31,13 @@ Two, as Stainless and Cloudflare serve large APIs, rather than one per operation
   What it returns comes back as JSON, with what it logs. A model does its loops, filters and joins
   in the script and returns only what it needs, instead of reading every response.
 
+Tools of the server's own, and the [MCP Apps](https://modelcontextprotocol.io/extensions/apps)
+views they show results in, go in `src/tools.ts`, which perseid writes once: see
+[`perseid-mcp`](../../packages/perseid-mcp#tools-of-the-servers-own-and-mcp-apps). A server
+generated before it has no `src/tools.ts`: pass `tools`, `apps` and `deny` to `main` and
+`mcpWorker` in its `main.ts` and `worker.ts`. Build the views' HTML in a folder with a
+`package.json` of its own: the server's is generated.
+
 ## The sandbox
 
 The runtime is the npm package [`perseid-mcp`](../../packages/perseid-mcp): the generated server
@@ -76,7 +83,7 @@ for how the broker stores grants.
 |---|---|
 | `src/generated/api.ts` | The SDK's client, and the index of its operations and models `search` reads |
 | `package.json` | Generated: the server's version is the SDK's, and it depends on that version |
-| `src/main.ts`, `Dockerfile`, `.github/` | Written once, then yours |
+| `src/main.ts`, `src/tools.ts`, `Dockerfile`, `.github/` | Written once, then yours |
 
 Merging a regeneration pull request releases it: `release.yml` publishes the package when npm
 does not have its version yet (npm trusted publishing, else `NPM_TOKEN`), tags it, and pushes the
