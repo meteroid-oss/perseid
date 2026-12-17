@@ -61,6 +61,48 @@ import { api } from "./generated/api.js";
 await main(api, process.argv.slice(2), { sources: packageSources(api.corpus.package, import.meta.url) });
 ```
 
+## Tools of the server's own, and MCP Apps
+
+`tools`, `apps` and `deny`, options of `createServer`, `main` and `mcpWorker`, add tools next to
+`search` and `execute`, and the [MCP Apps](https://modelcontextprotocol.io/extensions/apps)
+views they show their results in. The pack scaffolds them in `src/tools.ts`, the server's own.
+
+```ts
+import { defineTool, z, type App } from "perseid-mcp";
+import { api } from "./generated/api.js";
+
+const showInvoice = defineTool(api, {
+  name: "show_invoice",
+  description: "Shows an invoice",
+  inputSchema: z.object({ id: z.string() }),
+  annotations: { readOnlyHint: true },
+  app: "invoice",                                // _meta.ui.resourceUri: ui://acme-mcp/invoice
+  async handler({ id }, { client }) {            // the SDK's client, with the request's credentials
+    const invoice = await client.invoices.retrieve(id);
+    return { content: [{ type: "text", text: `${invoice.number}: ${invoice.total}` }], structuredContent: { invoice } };
+  },
+});
+
+export const tools = [showInvoice];
+export const apps: App[] = [{ name: "invoice", html, csp: { resourceDomains: ["https://cdn.acme.com"] } }];
+export const deny = { "invoices.finalize": "finalize it from show_invoice's view, once the user approves" };
+```
+
+- A handler's `client` calls the API as `execute`'s scripts do: with the request's credentials,
+  only GET and HEAD on a read-only server. It runs in the server, not the sandbox: no limit on
+  time or calls but the SDK's.
+- `content` is what the model reads, and all hosts without MCP Apps show; `structuredContent`
+  goes to the view. Text past `--max-chars` fails, as `execute`'s results do; a thrown error is
+  an `isError` result with the API's `status` and `body`.
+- An app is one HTML document, its scripts and styles inlined (a single-file build), served as
+  `ui://<server>/<name>`, `text/html;profile=mcp-app`, with `csp`, `permissions`, `domain` and
+  `prefersBorder` in its `_meta.ui`.
+- `visibility: ["app"]` hides a tool from the model: only its view calls it, as when the user
+  approves what a preview shows. `deny` makes that approval hold: `execute` refuses the
+  operations it lists, saying what to use instead.
+- Names taken twice, an `app` no app declares and `deny` entries that are not operations fail at
+  start. `perseid-mcp mcpb` lists the tools the model sees from the server's `tools.js`.
+
 ## Credentials over HTTP
 
 Three ways a request proves who it acts for, each an `Auth` the HTTP handler takes:

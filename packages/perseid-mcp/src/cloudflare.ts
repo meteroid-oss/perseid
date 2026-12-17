@@ -15,6 +15,7 @@ import { DEFAULT_LIMITS, limitConcurrency, PRELUDE, type Limits, type Message, t
 import { quickjsSandbox } from "./sandbox/quickjs.js";
 import type { Sources } from "./search.js";
 import type { Api } from "./server.js";
+import type { Extras } from "./tools.js";
 
 /** The Worker's bindings and variables, all optional but those its auth needs. */
 export interface Env {
@@ -43,15 +44,17 @@ export interface Env {
   [name: string]: unknown;
 }
 
-export interface WorkerOptions {
+export interface WorkerOptions<C = unknown> extends Extras<C> {
   /** The SDK's sources `search` quotes: `perseid-mcp sources` writes them as JSON at build. */
   sources?: Record<string, string>;
   /** oauth: checks a key on the consent page, by calling the API with it. */
   validate?: (apiKey: string, env: Env) => Promise<string | undefined>;
+  /** Operations `execute` refuses, each with what to use instead: see `Options.deny`. */
+  deny?: Record<string, string>;
 }
 
 /** The Worker serving `api`: `export default mcpWorker(api, { sources })`. */
-export function mcpWorker(api: Api, options: WorkerOptions = {}) {
+export function mcpWorker<C>(api: Api<C>, options: WorkerOptions<C> = {}) {
   let cached: { env: Env; handler: (request: Request) => Promise<Response> } | undefined;
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
@@ -61,7 +64,7 @@ export function mcpWorker(api: Api, options: WorkerOptions = {}) {
   };
 }
 
-function handler(api: Api, env: Env, options: WorkerOptions) {
+function handler<C>(api: Api<C>, env: Env, options: WorkerOptions<C>) {
   const text = (name: string) => (typeof env[name] === "string" && env[name] ? (env[name] as string) : undefined);
   const number = (name: string, fallback: number) => {
     const value = Number(text(name));
@@ -130,6 +133,9 @@ function handler(api: Api, env: Env, options: WorkerOptions) {
       throw new Error(`MCP_SANDBOX: expected quickjs or dynamic-workers, got ${text("MCP_SANDBOX")}`);
   }
   return createHandler(api, {
+    tools: options.tools,
+    apps: options.apps,
+    deny: options.deny,
     sandbox,
     sources,
     auth,

@@ -8,7 +8,7 @@ import {
   type AuthInfo,
 } from "@modelcontextprotocol/server";
 
-import { createServer, type Api, type Options } from "./server.js";
+import { checkOptions, createServer, type Api, type Options } from "./server.js";
 
 /** How a request proves who it acts for: the API key the server calls the API with, or the
  * response refusing it. */
@@ -18,13 +18,14 @@ export interface Auth {
   authenticate(request: Request): Promise<{ apiKey: string } | Response>;
 }
 
-export interface HttpOptions extends Omit<Options, "apiKey"> {
+export interface HttpOptions<C = unknown> extends Omit<Options<C>, "apiKey"> {
   /** By default, `apiKeyAuth()`: each request brings its API key. */
   auth?: Auth;
 }
 
 /** The server's HTTP handler: `/mcp`, `/health`, and the routes of its auth. */
-export function createHandler(api: Api, options: HttpOptions): (request: Request) => Promise<Response> {
+export function createHandler<C>(api: Api<C>, options: HttpOptions<C>): (request: Request) => Promise<Response> {
+  checkOptions(api, options);
   const auth = options.auth ?? apiKeyAuth(api);
   const serve = (apiKey: string | undefined) => createServer(api, { ...options, apiKey });
   const modern = createMcpHandler((context) => serve(context.authInfo?.token), { legacy: "reject" });
@@ -89,7 +90,7 @@ async function small(request: Request): Promise<Request | undefined> {
 
 /** Each request brings its API key, `Authorization: Bearer <key>` or `X-API-Key`; `fallback`
  * serves requests without one, for a server only its owner reaches. */
-export function apiKeyAuth(api: Api, fallback?: string): Auth {
+export function apiKeyAuth<C>(api: Api<C>, fallback?: string): Auth {
   return {
     async authenticate(request) {
       const apiKey = bearer(request) ?? (request.headers.get("x-api-key")?.trim() || undefined) ?? fallback;

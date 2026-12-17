@@ -4,9 +4,10 @@ import { z } from "zod";
 
 import { DEFAULT_LIMITS, execute, type Limits, type Sandbox } from "./sandbox/index.js";
 import { search, type Corpus, type Sources } from "./search.js";
+import { checkExtras, registerExtras, type Extras } from "./tools.js";
 
 /** What the pack generates for an API: see `src/generated/api.ts`. */
-export interface Api {
+export interface Api<C = unknown> {
   /** The client's name, `Acme`. */
   name: string;
   /** This server's npm package, and its version: the SDK's. */
@@ -18,10 +19,10 @@ export interface Api {
   instructions: string;
   corpus: Corpus;
   /** The SDK's client; `fetch` carries every request of a script's calls. */
-  client(options: { apiKey?: string; baseURL?: string; fetch?: typeof fetch }): object;
+  client(options: { apiKey?: string; baseURL?: string; fetch?: typeof fetch }): C;
 }
 
-export interface Options {
+export interface Options<C = unknown> extends Extras<C> {
   /** Where scripts run: `denoSandbox()` of `perseid-mcp/deno` on Node. */
   sandbox: Sandbox;
   /** The SDK's sources `search` quotes declarations from. */
@@ -33,12 +34,16 @@ export interface Options {
   limits?: Limits;
   /** Results longer than this many characters fail, asking for less. */
   maxChars?: number;
+  /** Operations `execute` refuses, by accessor (`subscriptions.changePlan`), each with what to use
+   * instead: a tool of `tools` whose view the user approves it in. */
+  deny?: Record<string, string>;
 }
 
 export const DEFAULT_MAX_CHARS = 60_000;
 
-export function createServer(api: Api, options: Options): McpServer {
-  const { readOnly = false, limits = DEFAULT_LIMITS, maxChars = DEFAULT_MAX_CHARS } = options;
+export function createServer<C>(api: Api<C>, options: Options<C>): McpServer {
+  const { readOnly = false, limits = DEFAULT_LIMITS, maxChars = DEFAULT_MAX_CHARS, deny = {} } = options;
+  checkOptions(api, options);
   const server = new McpServer(
     { name: api.server, version: api.version },
     { instructions: instructions(api, readOnly) },
@@ -65,6 +70,7 @@ export function createServer(api: Api, options: Options): McpServer {
   const guard = (accessor: string) => {
     const method = methods.get(accessor);
     if (method === undefined) return `client.${accessor} is not an operation of the SDK: search for it first`;
+    if (Object.hasOwn(deny, accessor)) return `client.${accessor} is not run by execute: ${deny[accessor]}`;
     if (!readOnly || method === "GET" || method === "HEAD") return undefined;
     return `client.${accessor} is a ${method}: this server is read-only`;
   };
@@ -83,7 +89,7 @@ export function createServer(api: Api, options: Options): McpServer {
       annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly, openWorldHint: true },
     },
     async ({ code }) => {
-      const client = (fetch: typeof globalThis.fetch) => api.client({ apiKey: options.apiKey, baseURL: options.baseURL, fetch });
+      const client = (fetch: typeof globalThis.fetch) => api.client({ apiKey: options.apiKey, baseURL: options.baseURL, fetch }) as object;
       const outcome = await execute(code, client, options.sandbox, limits, { guard, readOnly });
       const logs = outcome.logs.length ? outcome.logs : undefined;
       if (outcome.error !== undefined) {
@@ -98,10 +104,20 @@ export function createServer(api: Api, options: Options): McpServer {
       return { content: [{ type: "text", text }] };
     },
   );
+  registerExtras(server, api, options, { apiKey: options.apiKey, baseURL: options.baseURL, readOnly, maxChars });
   return server;
 }
 
-function instructions(api: Api, readOnly: boolean): string {
+/** Throws on what would otherwise only fail at a call. */
+export function checkOptions<C>(api: Api<C>, options: Options<C>): void {
+  checkExtras(options);
+  const accessors = new Set(api.corpus.operations.map((o) => o.accessor));
+  for (const accessor of Object.keys(options.deny ?? {})) {
+    if (!accessors.has(accessor)) throw new Error(`deny: ${accessor} is not an operation of the SDK`);
+  }
+}
+
+function instructions<C>(api: Api<C>, readOnly: boolean): string {
   const own = api.instructions ? `${api.instructions.trim()}\n\n` : "";
   return (
     own +

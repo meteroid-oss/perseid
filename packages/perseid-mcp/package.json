@@ -1,6 +1,6 @@
 {
   "name": "perseid-mcp",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "The runtime of MCP servers in code mode over SDKs perseid generates: search, a sandboxed execute, Streamable HTTP and an OAuth broker",
   "license": "Apache-2.0",
   "homepage": "https://github.com/meteroid-oss/perseid",

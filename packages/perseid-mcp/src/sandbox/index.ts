@@ -239,7 +239,7 @@ export class Session implements Host {
 }
 
 /** Headers that would let a request act as another method than the one the guard checked. */
-const METHOD_OVERRIDES = ["x-http-method-override", "x-http-method", "x-method-override"];
+export const METHOD_OVERRIDES = ["x-http-method-override", "x-http-method", "x-method-override"];
 
 /** A call's arguments with the SDK's request options a script must not set: its own `fetch` or
  * `signal`, retries beyond two, a timeout beyond the script's own. */
@@ -297,7 +297,7 @@ function base64(bytes: Uint8Array): string {
 }
 
 /** An error as the script sees it: the API's status and body when it answered. */
-function describe(error: unknown): ScriptError {
+export function describe(error: unknown): ScriptError {
   const e = error as { message?: string; status?: number; body?: unknown };
   let body = e?.body;
   if (typeof body === "string") {
