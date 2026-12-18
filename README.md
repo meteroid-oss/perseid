@@ -1,4 +1,6 @@
-<p align="center"><img src=".github/cover.svg" alt="perseid: OpenAPI in, idiomatic SDKs out" width="100%"></p>
+# perseid
+
+**Idiomatic SDKs, a CLI, an MCP server and API docs, from your OpenAPI spec, always in sync.**
 
 <p align="center">
   <a href="https://github.com/meteroid-oss/perseid/releases"><img src="https://img.shields.io/github/v/release/meteroid-oss/perseid" alt="Release"></a>
@@ -7,9 +9,6 @@
   <a href="https://github.com/meteroid-oss/perseid/stargazers"><img src="https://img.shields.io/github/stars/meteroid-oss/perseid" alt="Stars"></a>
 </p>
 
-# perseid: the open-source OpenAPI SDK generator
-
-**Idiomatic SDKs, a CLI, an MCP server and API docs, from your OpenAPI spec, always in sync.**
 
 perseid turns an OpenAPI or Swagger spec into SDKs in Rust, TypeScript, Python, Go, Java and C#.
 From the same spec it also builds a command line, an MCP server for AI agents and an API reference
@@ -18,6 +17,13 @@ publishes them to npm, PyPI, crates.io, Maven Central, NuGet and the Go proxy on
 
 It is one static binary, run in your CI, under Apache-2.0. No account, no subscription, no price
 per SDK or per endpoint: a self-hosted alternative to Stainless, Speakeasy and Fern.
+
+
+<p align="center"><img src=".github/cover.svg" alt="perseid: OpenAPI in, idiomatic SDKs out" width="100%"></p>
+
+
+
+
 
 > **Coming from Stainless?** Stainless closed its SDK generator to new customers in May 2026.
 > `npx perseid init --from stainless.yml` reads your config, and the SDKs keep a similar call style.
