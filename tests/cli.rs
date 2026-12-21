@@ -985,6 +985,36 @@ fn fsharp_init_and_generate_lay_out_a_dotnet_project_in_compilation_order() {
 }
 
 #[test]
+fn fsharp_unions_are_discriminated_unions_with_converters() {
+    let dir = project_from("edge-types.yaml", &["fsharp"]);
+    edit_config(dir.path(), |text| {
+        text.replacen("[fsharp]", "[fsharp]\nround_trips = true", 1)
+    });
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let sdk = dir.path().join("fsharp");
+    let models = fs::read_to_string(sdk.join("TypesSdk/Models/Types.fs")).unwrap();
+    for declaration in [
+        "[<JsonConverter(typeof<AdjacentEventConverter>)>]\ntype AdjacentEvent =",
+        "    | Created of Created * AdjacentEventFields",
+        "    | Ping of AdjacentEventFields",
+        "    | Unrecognized of JsonValue",
+        "        match UnionRules.tag root \"kind\" with",
+    ] {
+        assert!(models.contains(declaration), "{declaration}: {models}");
+    }
+    assert!(!models.contains("= JsonValue\n"), "{models}");
+    let tests = sdk.join("TypesSdk.Tests");
+    assert!(tests.join("TypesSdk.Tests.fsproj").exists());
+    assert!(tests.join("round_trips.json").exists());
+    let round_trips = fs::read_to_string(tests.join("RoundTripsTests.fs")).unwrap();
+    assert!(
+        round_trips.contains("\"AdjacentEvent\", typeof<TypesSdk.Models.AdjacentEvent>"),
+        "{round_trips}"
+    );
+}
+
+#[test]
 fn fsharp_resources_come_after_the_resources_they_hold() {
     let dir = project_from("features.yaml", &["fsharp"]);
     let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);

@@ -93,6 +93,7 @@ value. What comes back must be the same JSON, up to the spelling of date-times a
 | Go | `round_trips_test.go` | `testdata/round_trips.json` |
 | Java | `src/test/java/.../api/RoundTripsTest.java` | `src/test/resources/.../api/round_trips.json` |
 | C# | `Acme.Tests/RoundTripsTests.cs` | `Acme.Tests/round_trips.json` |
+| F# | `Acme.Tests/RoundTripsTests.fs`, run with `dotnet test` | `Acme.Tests/round_trips.json` |
 
 - It's off by default: the samples grow with the spec, to 19 MB for Stripe's and 25 MB for GitHub's.
 - It needs `tests`, and leaving it out deletes the generated round trips.
@@ -1051,8 +1052,8 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 ## F# (preview)
 
 The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
-`Result`. It is a preview: it does not yet have typed unions (they are `JsonValue`), streaming,
-multipart uploads, OAuth2 client credentials, per-call options, webhooks or generated tests.
+`Result`. It is a preview: it does not yet have streaming, multipart uploads, OAuth2 client
+credentials, per-call options, webhooks or generated tests other than round trips.
 
 ### Install
 
@@ -1115,5 +1116,14 @@ error is its last element.
 - Unknown properties are kept in `AdditionalProperties`, a `Map<string, JsonValue>`.
 - String enums are unions with `[<RequireQualifiedAccess>]`, plus an `Other of string` case for
   values the SDK does not know. Integer enums are .NET enums.
+- A union (`oneOf`, `anyOf`) is a discriminated union with a case per variant, named after the
+  variant's model or JSON type: `CustomerOrId.Customer c`, `CustomerOrId.String id`. Variants are
+  told apart as in the other SDKs, by JSON type, then by the conditions or properties of objects.
+- An object tagged by a discriminator is a discriminated union with a case per tag, holding the
+  variant's model: `Event.Created created`. A variant without data is a case without data. When
+  the content is beside the tag (`{"kind": ..., "data": ...}`), the other properties are a
+  record of their own, the second value of each case.
+- Unions are `[<RequireQualifiedAccess>]`. Values of no known variant are `Unrecognized`, kept
+  as `JsonValue` and sent back unchanged.
 - Untyped JSON is a `JsonValue`, compared by content; `.Element` is its `JsonElement`.
 - `Json.serialize` and `Json.deserialize` read and write models as the API does.

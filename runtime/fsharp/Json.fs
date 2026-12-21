@@ -340,12 +340,14 @@ type internal FSharpConverters() =
         Activator.CreateInstance(definition.MakeGenericType args) :?> JsonConverter
 
     override _.CanConvert t =
-        generic typedefof<_ option> t
+        // Unions and tagged objects have a converter of their own, which wins over this one.
+        not (t.IsDefined(typeof<JsonConverterAttribute>, false))
+        && (generic typedefof<_ option> t
         || generic typedefof<_ list> t
         || generic typedefof<Skippable<_>> t
         || (generic typedefof<Map<_, _>> t && t.GetGenericArguments()[0] = typeof<string>)
         || FSharpType.IsRecord(t, true)
-        || (FSharpType.IsUnion(t, true) && isStringEnum t)
+        || (FSharpType.IsUnion(t, true) && isStringEnum t))
 
     override _.CreateConverter(t, _) =
         cache.GetOrAdd(
@@ -397,3 +399,139 @@ module Json =
         | JsonValueKind.Null
         | JsonValueKind.Undefined -> ""
         | _ -> element.GetRawText()
+
+/// What the converters of unions and tagged objects use to tell their variants apart.
+module UnionRules =
+    /// Whether `element` has `property`, equal to the JSON text `expected` when given.
+    let has (element: JsonElement) (property: string) (expected: string option) =
+        match element.TryGetProperty property with
+        | false, _ -> false
+        | true, value ->
+            match expected with
+            | None -> true
+            | Some text ->
+                use document = JsonDocument.Parse text
+                let want = document.RootElement
+
+                match want.ValueKind with
+                | JsonValueKind.String -> value.ValueKind = JsonValueKind.String && value.ValueEquals(want.GetString())
+                | JsonValueKind.Number ->
+                    value.ValueKind = JsonValueKind.Number
+                    && (match value.TryGetDecimal(), want.TryGetDecimal() with
+                        | (true, have), (true, wanted) -> have = wanted
+                        | _ -> false)
+                | kind -> value.ValueKind = kind
+
+    /// Whether `element` has the shape `shape`: a JSON type, with `[]` for each level of arrays
+    /// whose first item is checked.
+    let rec is (element: JsonElement) (shape: string) =
+        if shape.EndsWith "[]" then
+            element.ValueKind = JsonValueKind.Array
+            && (element.GetArrayLength() = 0 || is (element[0]) (shape.Substring(0, shape.Length - 2)))
+        else
+            match shape with
+            | "string" -> element.ValueKind = JsonValueKind.String
+            | "integer" ->
+                element.ValueKind = JsonValueKind.Number
+                && (fst (element.TryGetInt64()) || fst (element.TryGetUInt64()))
+            | "number" -> element.ValueKind = JsonValueKind.Number
+            | "boolean" -> element.ValueKind = JsonValueKind.True || element.ValueKind = JsonValueKind.False
+            | "object" -> element.ValueKind = JsonValueKind.Object
+            | "array" -> element.ValueKind = JsonValueKind.Array
+            | _ -> true
+
+    /// The indices of the candidates, `(required, properties)`, whose required properties `element`
+    /// has, the one having the most properties first, then in order.
+    let rank (element: JsonElement) (candidates: (string[] * string[])[]) =
+        let present (p: string) = fst (element.TryGetProperty p)
+
+        candidates
+        |> Array.indexed
+        |> Array.filter (fun (_, (required, _)) -> Array.forall present required)
+        |> Array.sortBy (fun (i, (_, properties)) -> -(Array.filter present properties).Length, i)
+        |> Array.map fst
+
+    /// `element` read as a `'T`, `None` when it is not one.
+    let tryRead<'T> (element: JsonElement) (options: JsonSerializerOptions) =
+        try
+            let value = element.Deserialize<'T> options
+
+            if isNull (box value) && not typeof<'T>.IsValueType then None else Some value
+        with
+        | :? JsonException
+        | :? FormatException
+        | :? InvalidOperationException -> None
+
+    /// The string `property` of the object `element`, `null` when it has none.
+    let tag (element: JsonElement) (property: string) : string =
+        if element.ValueKind <> JsonValueKind.Object then
+            null
+        else
+            match element.TryGetProperty property with
+            | true, value when value.ValueKind = JsonValueKind.String -> value.GetString()
+            | _ -> null
+
+    /// The `property` of the object `element`, which a variant needs.
+    let property (element: JsonElement) (property: string) =
+        match element.TryGetProperty property with
+        | true, value -> value
+        | _ -> raise (JsonException $"The `{property}` property is missing.")
+
+    /// The object `element` without `properties`.
+    let without (element: JsonElement) (properties: string list) =
+        use buffer = new IO.MemoryStream()
+
+        do
+            use writer = new Utf8JsonWriter(buffer)
+            writer.WriteStartObject()
+
+            for p in element.EnumerateObject() do
+                if not (List.contains p.Name properties) then
+                    p.WriteTo writer
+
+            writer.WriteEndObject()
+
+        use document = JsonDocument.Parse(buffer.ToArray())
+        document.RootElement.Clone()
+
+    let private writeProperties (writer: Utf8JsonWriter) (value: obj) (skip: string list) (options: JsonSerializerOptions) =
+        match value with
+        | null -> ()
+        | v ->
+            let element = JsonSerializer.SerializeToElement(v, v.GetType(), options)
+
+            if element.ValueKind = JsonValueKind.Object then
+                for p in element.EnumerateObject() do
+                    if not (List.contains p.Name skip) then
+                        p.WriteTo writer
+
+    /// Writes `content`, if any, under `contentProperty` of an object whose property `tag` is
+    /// `name`, with the properties of `fields`, if any.
+    let writeAdjacent
+        (writer: Utf8JsonWriter)
+        (tag: string)
+        (name: string)
+        (contentProperty: string)
+        (content: obj)
+        (fields: obj)
+        (options: JsonSerializerOptions)
+        =
+        writer.WriteStartObject()
+        writer.WriteString(tag, name)
+
+        match content with
+        | null -> ()
+        | v ->
+            writer.WritePropertyName contentProperty
+            JsonSerializer.Serialize(writer, v, v.GetType(), options)
+
+        writeProperties writer fields [ tag; contentProperty ] options
+        writer.WriteEndObject()
+
+    /// Writes `value` as an object whose property `tag` is `name`, first, then the properties of
+    /// `value`, if any, but its own `tag`.
+    let writeTagged (writer: Utf8JsonWriter) (tag: string) (name: string) (value: obj) (options: JsonSerializerOptions) =
+        writer.WriteStartObject()
+        writer.WriteString(tag, name)
+        writeProperties writer value [ tag ] options
+        writer.WriteEndObject()

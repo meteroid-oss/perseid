@@ -38,10 +38,28 @@
 {{ id }}{% if not id is endingwith "Api" %}Api{% endif %}
 {%- endmacro %}
 
-{# The F# type of a field of a model of `owner`: an option unless required and not nullable,
-   `Skippable` when the model tells `null` from absent. -#}
-{% macro field_type(field, owner) -%}
-{% set ty = field.type.to_fsharp() -%}
+{# The union a field of the model `owner` holds, directly or in collections, empty without:
+   named after both, with a `Union` suffix when a model `taken` has the name. -#}
+{% macro union_name(field, owner, taken=[]) -%}
+{% set t = namespace(ty=field.type) -%}
+{% for _ in range(8) -%}
+{% if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif -%}
+{% endfor -%}
+{% if t.ty.is_union() -%}
+{% set id = owner ~ (field.name | to_rust_variant) -%}
+{{ id }}{% if id in taken %}Union{% endif %}
+{%- endif %}
+{%- endmacro %}
+
+{# The F# type of `ty`, its union, if any, named `union`. -#}
+{% macro typed(ty, union="") -%}
+{% if union %}{{ ty.to_fsharp() | replace("JsonValue", union) }}{% else %}{{ ty.to_fsharp() }}{% endif %}
+{%- endmacro %}
+
+{# The F# type of a field of a model of `owner`, its union named `union`: an option unless
+   required and not nullable, `Skippable` when the model tells `null` from absent. -#}
+{% macro field_type(field, owner, union="") -%}
+{% set ty = typed(field.type, union) -%}
 {% if not field.required and field.nullable and owner in tri_state_types %}Skippable<{{ ty }} option>
 {%- elif field.nullable or not field.required %}{{ ty }} option
 {%- else %}{{ ty }}{% endif %}
@@ -52,7 +70,7 @@
 {% if op.request_body_schema_name is defined -%}
 {{ op.request_body_schema_name | to_upper_camel_case }}{% if op.request_body_is_list | default(false) %} list{% endif %}
 {%- elif op.request_body_json_type is defined -%}
-{{ op.request_body_json_type.to_fsharp() }}
+{{ typed(op.request_body_json_type, op.request_body_union | to_upper_camel_case if op.request_body_union else "") }}
 {%- elif op.request_body_kind == "binary" -%}
 byte[]
 {%- endif %}
@@ -63,7 +81,7 @@ byte[]
 {% if op.response_body_schema_name is defined -%}
 {{ op.response_body_schema_name | to_upper_camel_case }}{% if op.response_body_is_list | default(false) %} list{% endif %}
 {%- elif op.response_body_json_type is defined -%}
-{{ op.response_body_json_type.to_fsharp() }}
+{{ typed(op.response_body_json_type, op.response_body_union | to_upper_camel_case if op.response_body_union else "") }}
 {%- endif %}
 {%- endmacro %}
 

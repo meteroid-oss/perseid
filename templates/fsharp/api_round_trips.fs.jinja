@@ -1,0 +1,165 @@
+{% set _ = set_summary_filename("RoundTripsTests.fs") -%}
+// this file is @generated
+/// Decodes sample JSON of every model and encodes it back, from round_trips.json. Date-times compare
+/// as instants, numbers by value (integers exactly), and a `null` optional property may be left
+/// out: the models cannot tell it from an unset one. Everything else must come back exactly.
+module {{ sdk.package_name }}.Tests.RoundTrips
+
+#nowarn "44" // the API may deprecate models
+
+open System
+open System.Collections.Generic
+open System.Globalization
+open System.IO
+open System.Text.Json
+open System.Text.RegularExpressions
+open Xunit
+
+let private models: IDictionary<string, Type> =
+    dict
+        [
+{%- for name in types | sort %}
+{%- set type = types[name] %}
+{%- if type.kind in ["struct", "string_enum", "integer_enum", "struct_enum"] %}
+          {{ name | tojson }}, typeof<{{ sdk.package_name }}.Models.{{ type.name | to_upper_camel_case }}>
+{%- endif %}
+{%- endfor %}
+        ]
+
+/// Next to this source when it was built here, else up from the test binaries.
+let private dataPath () =
+    let rec upFrom (dir: DirectoryInfo) =
+        seq {
+            if not (isNull dir) then
+                Path.Combine(dir.FullName, "round_trips.json")
+                Path.Combine(dir.FullName, "{{ sdk.package_name }}.Tests", "round_trips.json")
+                yield! upFrom dir.Parent
+        }
+
+    let candidates =
+        Seq.append [ Path.Combine(__SOURCE_DIRECTORY__, "round_trips.json") ] (upFrom (DirectoryInfo AppContext.BaseDirectory))
+        |> Seq.toList
+
+    match List.tryFind File.Exists candidates with
+    | Some path -> path
+    | None -> raise (FileNotFoundException $"""round_trips.json is in none of {String.Join(", ", candidates)}""")
+
+let private data = lazy (JsonDocument.Parse(File.ReadAllText(dataPath ())))
+
+let private instant =
+    Regex @"^\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(\.\d+)?([Zz]|[+-]\d\d:\d\d)$"
+
+/// As decimals when both fit, which keeps every int64 and uint64 exact.
+let private sameNumber (a: string) (b: string) =
+    let style, invariant = NumberStyles.Float, CultureInfo.InvariantCulture
+
+    match Decimal.TryParse(a, style, invariant), Decimal.TryParse(b, style, invariant) with
+    | (true, x), (true, y) -> x = y
+    | _ ->
+        a = b
+        || (match Double.TryParse(a, style, invariant), Double.TryParse(b, style, invariant) with
+            | (true, d), (true, e) -> d = e
+            | _ -> false)
+
+let private sameInstant (a: string) (b: string) =
+    instant.IsMatch a
+    && instant.IsMatch b
+    && (match
+            DateTimeOffset.TryParse(a, CultureInfo.InvariantCulture, DateTimeStyles.None),
+            DateTimeOffset.TryParse(b, CultureInfo.InvariantCulture, DateTimeStyles.None)
+        with
+        | (true, x), (true, y) -> x.UtcTicks = y.UtcTicks
+        | _ -> false)
+
+/// The first difference between the sample and what came back, if any.
+let rec private difference (expected: JsonElement) (actual: JsonElement) (path: string) : string option =
+    let changed () =
+        Some $"{path}: {expected.GetRawText()} became {actual.GetRawText()}"
+
+    match expected.ValueKind, actual.ValueKind with
+    | JsonValueKind.Object, JsonValueKind.Object ->
+        let inExpected =
+            expected.EnumerateObject()
+            |> Seq.tryPick (fun property ->
+                match actual.TryGetProperty property.Name with
+                | true, other -> difference property.Value other $"{path}/{property.Name}"
+                | _ when property.Value.ValueKind <> JsonValueKind.Null ->
+                    Some $"{path}/{property.Name}: lost, was {property.Value.GetRawText()}"
+                | _ -> None)
+
+        match inExpected with
+        | Some _ -> inExpected
+        | None ->
+            actual.EnumerateObject()
+            |> Seq.tryPick (fun property ->
+                match expected.TryGetProperty property.Name with
+                | true, _ -> None
+                | _ -> Some $"{path}/{property.Name}: added, is {property.Value.GetRawText()}")
+    | JsonValueKind.Array, JsonValueKind.Array ->
+        let want = expected.EnumerateArray() |> Seq.toArray
+        let got = actual.EnumerateArray() |> Seq.toArray
+
+        if want.Length <> got.Length then
+            Some $"{path}: {want.Length} items became {got.Length}"
+        else
+            Seq.zip want got
+            |> Seq.indexed
+            |> Seq.tryPick (fun (i, (a, b)) -> difference a b $"{path}/{i}")
+    | JsonValueKind.String, JsonValueKind.String ->
+        let a, b = expected.GetString(), actual.GetString()
+        if a = b || sameInstant a b then None else changed ()
+    | JsonValueKind.Number, JsonValueKind.Number ->
+        if sameNumber (expected.GetRawText()) (actual.GetRawText()) then
+            None
+        else
+            changed ()
+    | want, got -> if want = got then None else changed ()
+
+let private roundTrip (json: string) (model: Type) =
+    JsonSerializer.Serialize(
+        JsonSerializer.Deserialize(json, model, {{ sdk.package_name }}.Json.options),
+        model,
+        {{ sdk.package_name }}.Json.options
+    )
+
+let schemas: obj[] seq = models.Keys |> Seq.map (fun name -> [| box name |])
+
+[<Theory>]
+[<MemberData(nameof schemas)>]
+let ``every sample round trips`` (schema: string) =
+    let model = models[schema]
+
+    match data.Value.RootElement.GetProperty("models").TryGetProperty schema with
+    | false, _ -> Assert.Fail $"{schema}: no samples"
+    | true, samples ->
+        let failures = ResizeArray<string>()
+
+        for sample in samples.EnumerateArray() do
+            let name = sample.GetProperty("name").GetString()
+            let json = sample.GetProperty "json"
+
+            let fail why =
+                $"{schema} sample `{name}`: {why}\n    input: {json.GetRawText()}"
+
+            match
+                (try
+                    Ok(roundTrip (json.GetRawText()) model)
+                 with e ->
+                     Error $"{e.GetType().Name}: {e.Message}")
+            with
+            | Error why -> failures.Add(fail why)
+            | Ok encoded ->
+                use output = JsonDocument.Parse encoded
+
+                match difference json output.RootElement "" with
+                | Some reason -> failures.Add(fail $"{reason}\n    output: {encoded}")
+                | None ->
+                    try
+                        let again = roundTrip encoded model
+
+                        if again <> encoded then
+                            failures.Add(fail $"not stable, re-encoded as {again}")
+                    with e ->
+                        failures.Add(fail $"own output: {e.GetType().Name}: {e.Message}")
+
+        Assert.True(failures.Count = 0, $"{failures.Count} samples differ:\n" + String.Join("\n", failures))

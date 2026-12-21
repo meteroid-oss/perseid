@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "@@PACKAGE_NAME@@", "@@PACKAGE_NAME@@\@@PACKAGE_NAME@@.fsproj", "{5B7E0C21-4A3F-4F6B-9C1D-8E2F3A4B5C6D}"
 EndProject
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "@@PACKAGE_NAME@@.Tests", "@@PACKAGE_NAME@@.Tests\@@PACKAGE_NAME@@.Tests.fsproj", "{7D2C4E91-3B8A-4C5F-A6E0-1F9B2D3C4E5A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -18,5 +20,9 @@ Global
 		{5B7E0C21-4A3F-4F6B-9C1D-8E2F3A4B5C6D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5B7E0C21-4A3F-4F6B-9C1D-8E2F3A4B5C6D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5B7E0C21-4A3F-4F6B-9C1D-8E2F3A4B5C6D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7D2C4E91-3B8A-4C5F-A6E0-1F9B2D3C4E5A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7D2C4E91-3B8A-4C5F-A6E0-1F9B2D3C4E5A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7D2C4E91-3B8A-4C5F-A6E0-1F9B2D3C4E5A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7D2C4E91-3B8A-4C5F-A6E0-1F9B2D3C4E5A}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str::FromStr,
+};
 
 use anyhow::{Context as _, bail};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -357,7 +360,12 @@ impl Generator<'_> {
     }
 
     fn generate_summary(&self, api: Api) -> anyhow::Result<Vec<Utf8PathBuf>> {
-        self.render_tpl(None, context! { api })
+        // By union, the tags its variants declare, for the templates declaring every model at once.
+        let declared_tags: BTreeMap<&str, _> = (api.types.iter())
+            .map(|(name, ty)| (name.as_str(), declared_tags(&api.types, ty)))
+            .filter(|(_, tags)| !tags.is_empty())
+            .collect();
+        self.render_tpl(None, context! { api, declared_tags })
     }
 
     fn render_tpl(
