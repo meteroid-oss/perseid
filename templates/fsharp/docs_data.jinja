@@ -7,6 +7,7 @@
 {% macro install() %}dotnet add package {{ sdk.package_name }}{% endmacro %}
 
 {% macro setup() -%}
+open FSharp.Control
 open {{ sdk.package_name }}
 open {{ sdk.package_name }}.Models
 
@@ -48,8 +49,8 @@ use client = new {{ sdk.client_name }}Client() // reads {{ sdk.env_prefix }}_API
 {% macro sample(ex) -%}
     {%- set op = ex.operation -%}
     {%- if op.pagination is defined -%}
-{{ docs.call(ex) | replace(docs.method(op) ~ "(", docs.method(op) ~ "All(") }}
-|> TaskSeq.iter (printfn "%A")
+do! {{ docs.call(ex) | replace(docs.method(op) ~ "(", docs.method(op) ~ "All(") }}
+    |> TaskSeq.iter (printfn "%A")
     {%- else -%}
 let! result = {{ docs.call(ex) }}
     {%- endif -%}

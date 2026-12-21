@@ -26,8 +26,9 @@
     {%- elif arg.kind == "date" %}{% set parts = arg.value | split("-") | list %}DateTime({{ parts[0] | int }}, {{ parts[1] | int }}, {{ parts[2] | int }})
     {%- elif arg.kind == "list" %}[ {% for item in arg["items"] %}{{ literal(item, models) }}{% if not loop.last %}; {% endif %}{% endfor %} ]
     {%- elif arg.kind == "enum" and arg.schema %}{{ models }}{{ arg.schema | to_upper_camel_case }}.{{ [arg.value | string] | enum_names | idents("pascal", "fsharp", "schema `" ~ arg.schema ~ "`") | first }}
-    {%- elif arg.kind == "object" %}{{ models }}{{ arg.schema | to_upper_camel_case }}.Create(...)
-    {%- else %}{{ arg.value | tojson }}{% if arg.type == "Float" %}f{% elif arg.type == "Int64" %}L{% endif %}{% endif -%}
+    {#- `Create` takes the required fields, which are the ones an example has, in their order. #}
+    {%- elif arg.kind == "object" %}{{ models }}{{ arg.schema | to_upper_camel_case }}.Create({% for f in arg.fields | default([]) %}{{ literal(f, models) }}{% if not loop.last %}, {% endif %}{% endfor %})
+    {%- else %}{{ arg.value | tojson }}{{ {"Float": "f", "Int16": "s", "UInt16": "us", "Int64": "L", "UInt64": "UL"}[arg.type] | default("") }}{% endif -%}
 {%- endmacro %}
 
 {#- The call of an example. -#}

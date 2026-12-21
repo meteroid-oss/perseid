@@ -10,7 +10,7 @@ import type { DataResource, DocsData, SdkData } from "./data.js";
 
 const run = promisify(execFile);
 
-export const LANGUAGES = ["typescript", "python", "go", "java", "csharp", "rust"] as const;
+export const LANGUAGES = ["typescript", "python", "go", "java", "csharp", "fsharp", "rust"] as const;
 
 const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "../../perseid/templates");
 

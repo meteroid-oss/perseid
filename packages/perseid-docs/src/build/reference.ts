@@ -26,6 +26,7 @@ const LABELS: Record<string, [string, string]> = {
   go: ["Go", "go"],
   java: ["Java", "java"],
   csharp: ["C#", "csharp"],
+  fsharp: ["F#", "fsharp"],
   rust: ["Rust", "rust"],
   curl: ["cURL", "bash"],
 };
