@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [rust, typescript, python, go, java, csharp]
+        language: [rust, typescript, python, go, java, csharp, fsharp]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -162,10 +162,10 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - uses: astral-sh/setup-uv@v6
-      - if: matrix.language == 'csharp'
+      - if: matrix.language == 'csharp' || matrix.language == 'fsharp'
         uses: actions/setup-dotnet@v4
         with:
-          # SDKs target .NET 8; the newest SDK builds them, with its stricter analyzers.
+          # The tests run on .NET 8; the newest SDK builds them, with its stricter analyzers.
           dotnet-version: |
             8.0.x
             10.0.x

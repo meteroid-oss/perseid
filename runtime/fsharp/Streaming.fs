@@ -367,6 +367,19 @@ module internal EventStreams =
                 elif reportsError event.Data then failed ()
                 else Fail(Decode($"the `{event.Event}` event is not a valid {typeof<'T>.Name}: {e.Message}", event.Data))
 
+/// Reading a response body.
+module internal Reads =
+    /// `read`, its network failures as an `Error`.
+    let guarded (read: unit -> Task<'T>) : Task<Result<'T, ApiError>> =
+        task {
+            try
+                let! value = read ()
+                return Ok value
+            with
+            | :? IOException as e -> return Error(Network e)
+            | :? HttpRequestException as e -> return Error(Network e)
+        }
+
 /// A binary response, read as it arrives. Dispose of it once read.
 [<Sealed>]
 type BinaryResponse internal (response: HttpResponseMessage) =
@@ -417,14 +430,40 @@ type BinaryResponse internal (response: HttpResponseMessage) =
     member this.WriteToFile(path: string, ?cancellationToken: CancellationToken) : Task<Result<unit, ApiError>> =
         task {
             let cancellationToken = defaultArg cancellationToken CancellationToken.None
+            // The body goes to a file beside `path`, which takes its place once complete: a failed
+            // download leaves `path` as it was. Only reading the body is a network error.
+            let partial = $"{path}.{Guid.NewGuid():N}.part"
+            let mutable result = None
 
             try
-                let! stream = this.OpenStream cancellationToken
-                use file = File.Create path
-                do! stream.CopyToAsync(file, cancellationToken)
-                return Ok()
-            with :? HttpRequestException as e ->
-                return Error(Network e)
+                let file = File.Create partial
+
+                try
+                    match! Reads.guarded (fun () -> this.OpenStream cancellationToken) with
+                    | Error e -> result <- Some(Error e)
+                    | Ok stream ->
+                        let buffer = Array.zeroCreate<byte> 81920
+
+                        while result.IsNone do
+                            match!
+                                Reads.guarded (fun () -> stream.ReadAsync(buffer, 0, buffer.Length, cancellationToken))
+                            with
+                            | Ok 0 -> result <- Some(Ok())
+                            | Ok count -> do! file.WriteAsync(buffer, 0, count, cancellationToken)
+                            | Error e -> result <- Some(Error e)
+                finally
+                    file.Dispose()
+
+                if result = Some(Ok()) then
+                    if File.Exists path then
+                        File.Replace(partial, path, null)
+                    else
+                        File.Move(partial, path)
+
+                return result.Value
+            finally
+                if File.Exists partial then
+                    File.Delete partial
         }
 
     interface IDisposable with

@@ -205,7 +205,12 @@ module ApiRequest =
         | Some v -> { request with Cookies = request.Cookies @ [ name, text (box v) ] }
 
     /// A path parameter, escaped.
-    let segment (value: obj) = Uri.EscapeDataString(text value)
+    let segment (value: obj) =
+        match text value with
+        // `Uri` would resolve them, sending the request elsewhere.
+        | "."
+        | ".." as dots -> invalidArg "value" $"`{dots}` is not a path segment"
+        | segment -> Uri.EscapeDataString segment
 
     /// Sends `value` as the JSON body.
     let json (value: 'T) (request: ApiRequest) =
@@ -457,8 +462,13 @@ type ApiTransport
             let mutable authQuery = []
             let mutable cookies = request.Cookies |> List.map (fun (k, v) -> $"{k}={Uri.EscapeDataString v}")
 
+            let named name (header, _) =
+                String.Equals(header, name, StringComparison.OrdinalIgnoreCase)
+
             let headers =
-                [ yield "Accept", "application/json, */*;q=0.8"
+                [ // An event stream asks for its own media type.
+                  if not (request.Headers |> List.exists (named "Accept")) then
+                      yield "Accept", "application/json, */*;q=0.8"
                   for _, kind, value in found do
                       match kind with
                       | Bearer
@@ -472,9 +482,6 @@ type ApiTransport
                   yield "@@HEADER_PREFIX@@-req-id", Guid.NewGuid().ToString("N")
                   yield! options.Headers
                   yield! request.Headers ]
-
-            let named name (header, _) =
-                String.Equals(header, name, StringComparison.OrdinalIgnoreCase)
 
             let headers =
                 if
@@ -558,9 +565,6 @@ type ApiTransport
                     }
 
                 match outcome with
-                | Choice2Of2 ApiError.Timeout ->
-                    log None (Some "timeout") None
-                    result <- Some(Error ApiError.Timeout)
                 | Choice2Of2 error when last || not idempotent ->
                     log None (Some error.Message) None
                     result <- Some(Error error)
@@ -772,8 +776,10 @@ type ApiTransport
             | Error e -> return Error e
         }
 
-    member private this.Stream(request, decode, cancellationToken) : Task<Result<EventStream<'T>, ApiError>> =
+    member private this.Stream(request: ApiRequest, decode, cancellationToken) : Task<Result<EventStream<'T>, ApiError>> =
         task {
+            let request = { request with Headers = request.Headers @ [ "Accept", "text/event-stream" ] }
+
             match! this.Exchange(request, true, defaultArg cancellationToken CancellationToken.None) with
             | Ok(Unread response) -> return Ok(new EventStream<'T>(response, decode response))
             | Ok(Read raw) ->

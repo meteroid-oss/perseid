@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generates the petstore SDK with webhooks enabled and runs the language's extension tests.
-# usage: tests/sdk/run.sh <rust|typescript|python|go|java|csharp>
+# usage: tests/sdk/run.sh <rust|typescript|python|go|java|csharp|fsharp>
 set -euo pipefail
 lang=${1:?usage: run.sh <language>}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -163,4 +163,35 @@ GRADLE
       && perseid init --sdks csharp --spec "$here/csharp/_twins/openapi.yaml" > /dev/null \
       && perseid generate csharp > /dev/null \
       && cp -r "$here/csharp/_twins/Tests" csharp/ && cd csharp && dotnet test Tests) ;;
+  fsharp)
+    rm -rf _torture _oauth _unions _tags _twins && dotnet test Tests
+    # The tests of tests/sdk/fsharp/_torture run on the SDK of tests/fixtures/torture.yaml, with no
+    # default base URL.
+    (mkdir "$work/torture" && cd "$work/torture" \
+      && perseid init --sdks fsharp --spec "$here/../fixtures/torture.yaml" > /dev/null \
+      && sed -i '/^name = /a idempotency_keys = true\nheaders = { Torture-Version = "{info.version}" }' perseid.toml \
+      && sed -i 's/^base_url = .*/base_url = ""/' perseid.toml \
+      && perseid generate fsharp > /dev/null \
+      && cp -r "$here/fsharp/_torture/." fsharp/ && cd fsharp && dotnet test Tests)
+    # The OAuth2 client credentials tests run on the SDK of tests/fixtures/oauth.yaml.
+    (mkdir "$work/oauth" && cd "$work/oauth" \
+      && perseid init --sdks fsharp --spec "$here/../fixtures/oauth.yaml" > /dev/null \
+      && perseid generate fsharp > /dev/null \
+      && cp -r "$here/fsharp/_oauth/." fsharp/ && cd fsharp && dotnet test Tests)
+    # Unions sharing a JSON type, best-match unions, union bodies and open enums, on the SDK of
+    # tests/fixtures/edge-unions.yaml.
+    (mkdir "$work/unions" && cd "$work/unions" \
+      && perseid init --sdks fsharp --spec "$here/../fixtures/edge-unions.yaml" > /dev/null \
+      && perseid generate fsharp > /dev/null \
+      && cp -r "$here/fsharp/_unions/." fsharp/ && cd fsharp && dotnet test Tests)
+    # Union variants sharing a tag.
+    (mkdir "$work/tags" && cd "$work/tags" \
+      && perseid init --sdks fsharp --spec "$here/rust/tags/openapi.yaml" > /dev/null \
+      && perseid generate fsharp > /dev/null \
+      && cp -r "$here/fsharp/_tags/." fsharp/ && cd fsharp && dotnet test Tests)
+    # A multipart body with a `_stream` twin, on the spec of the C# twins tests.
+    (mkdir "$work/twins" && cd "$work/twins" \
+      && perseid init --sdks fsharp --spec "$here/csharp/_twins/openapi.yaml" > /dev/null \
+      && perseid generate fsharp > /dev/null \
+      && cp -r "$here/fsharp/_twins/." fsharp/ && cd fsharp && dotnet test Tests) ;;
 esac

@@ -1083,7 +1083,8 @@ Every operation also takes `requestOptions`: a `RequestOptions` record of the `H
 
 ### Calls and errors
 
-Each operation returns a `Task<Result<'T, ApiError>>`; nothing throws but cancellation. Path
+Each operation returns a `Task<Result<'T, ApiError>>`; only cancellation and an unusable
+argument, such as a `..` path parameter, throw. Path
 parameters and the body come first, then query and header parameters, the optional ones as F#
 optional arguments:
 

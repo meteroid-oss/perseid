@@ -50,7 +50,8 @@ SDK version does not know are kept in `AdditionalProperties` and sent back.
 
 ## Errors
 
-Nothing throws but cancellation: a failed request is an `Error` of `ApiError`:
+A failed request is an `Error` of `ApiError`; only cancellation and an unusable argument, such as a
+`..` path parameter, throw:
 
 ```fsharp
 match! {{ call_of() }} with
