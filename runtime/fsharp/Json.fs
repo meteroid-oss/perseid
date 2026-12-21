@@ -165,6 +165,24 @@ type internal DecimalConverter() =
     override _.Write(writer, value, _) =
         writer.WriteStringValue(value.ToString(CultureInfo.InvariantCulture))
 
+/// A date (`format: date`), the only values a `DateTime` holds: written as `yyyy-MM-dd`, read from
+/// one, the time of a date-time dropped.
+type internal DateConverter() =
+    inherit JsonConverter<DateTime>()
+
+    override _.Read(reader, _, _) =
+        let text = reader.GetString()
+
+        match DateTime.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
+        | true, date -> date
+        | _ ->
+            match DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None) with
+            | true, instant -> instant.Date
+            | _ -> raise (JsonException $"`{text}` is not a date")
+
+    override _.Write(writer, value, _) =
+        writer.WriteStringValue(value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+
 /// A union of cases without fields, each a wire string, plus an optional `Other of string` case
 /// holding the values a newer API may send.
 type internal StringEnumConverter<'T>() =
@@ -374,6 +392,7 @@ module Json =
         let o = JsonSerializerOptions(JsonSerializerDefaults.Web)
         o.Converters.Add(FSharpConverters())
         o.Converters.Add(DecimalConverter())
+        o.Converters.Add(DateConverter())
         o.NumberHandling <- JsonNumberHandling.Strict
         o.PropertyNamingPolicy <- null
         o

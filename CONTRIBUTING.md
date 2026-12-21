@@ -34,6 +34,7 @@ perseid tools install typescript python java csharp   # pinned formatters, next 
 | Go | Go 1.24 |
 | Java | JDK 17 and Gradle |
 | C# | .NET 8 and .NET 10 SDKs |
+| F# | The same, with `fantomas` from `perseid tools install fsharp` |
 
 `rustfmt`, `gofmt` and `csharpier` come with their toolchains. `perseid tools list` prints the
 formatters and their pinned versions. Docker is only needed to build the image.

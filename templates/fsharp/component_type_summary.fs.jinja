@@ -67,7 +67,7 @@ type {{ type_name }} =
     else "string" if fs == "string"
     else "bool" if fs == "bool"
     else "date_time" if fs == "DateTimeOffset"
-    else "date" if fs == "DateOnly"
+    else "date" if fs == "DateTime"
     else "guid" if fs == "Guid"
     else "decimal" if fs == "decimal"
     else "number" if fs in ["int16", "int", "int64", "uint16", "uint64", "float32", "float"]
@@ -195,7 +195,7 @@ type {{ name }}Converter() =
             | _ -> ()
 {%- elif v.kind == "date" %}
         if result.IsNone && root.ValueKind = JsonValueKind.String then
-            match DateOnly.TryParseExact(root.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
+            match DateTime.TryParseExact(root.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
             | true, value -> result <- Some({{ case }} value)
             | _ -> ()
 {%- elif v.kind == "decimal" %}

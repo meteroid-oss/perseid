@@ -1061,7 +1061,8 @@ webhooks or generated tests other than round trips.
 dotnet add package Acme
 ```
 
-.NET 8, with `FSharp.Control.TaskSeq` for paging.
+.NET Standard 2.1 (.NET Core 3.0 and later, .NET 5 and later, Mono, Unity), with
+`FSharp.Control.TaskSeq` for paging and streams and `System.Text.Json`.
 
 ### Client
 
@@ -1162,5 +1163,7 @@ An operation that answers JSON or events by a body property such as `stream: tru
   record of their own, the second value of each case.
 - Unions are `[<RequireQualifiedAccess>]`. Values of no known variant are `Unrecognized`, kept
   as `JsonValue` and sent back unchanged.
+- Date-times are `DateTimeOffset`s. Dates (`format: date`) are `DateTime`s, sent as
+  `yyyy-MM-dd`: .NET Standard has no `DateOnly`.
 - Untyped JSON is a `JsonValue`, compared by content; `.Element` is its `JsonElement`.
 - `Json.serialize` and `Json.deserialize` read and write models as the API does.

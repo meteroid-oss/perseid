@@ -12,7 +12,7 @@
 dotnet add package @@PACKAGE_NAME@@
 ```
 
-Targets .NET 8. Every method of the API is listed in [api.md](api.md).
+Targets .NET Standard 2.1: .NET Core 3.0 and later, .NET 5 and later, Mono and Unity. Every method of the API is listed in [api.md](api.md).
 
 ## Usage
 

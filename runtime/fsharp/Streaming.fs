@@ -113,7 +113,7 @@ module Multipart =
             | :? string as s -> Some s
             | :? bool as b -> Some(if b then "true" else "false")
             | :? DateTimeOffset as d -> Some(d.ToString("O", CultureInfo.InvariantCulture))
-            | :? DateOnly as d -> Some(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            | :? DateTime as d -> Some(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
             | :? IFormattable as f when value.GetType().IsPrimitive || (value :? decimal) ->
                 Some(f.ToString(null, CultureInfo.InvariantCulture))
             | _ -> None
@@ -277,7 +277,7 @@ type EventStream<'T> internal (response: HttpResponseMessage, decode: SseEvent -
             let items =
                 taskSeq {
                     try
-                        let! stream = response.Content.ReadAsStreamAsync(cancellationToken)
+                        let! stream = response.Content.ReadAsStreamAsync()
                         let decoder = Encoding.UTF8.GetDecoder()
                         let bytes = Array.zeroCreate<byte> 8192
                         let chars = Array.zeroCreate<char> (Encoding.UTF8.GetMaxCharCount bytes.Length)
@@ -315,7 +315,7 @@ type EventStream<'T> internal (response: HttpResponseMessage, decode: SseEvent -
     interface IAsyncDisposable with
         member _.DisposeAsync() =
             response.Dispose()
-            ValueTask.CompletedTask
+            ValueTask()
 
 /// How the events of a stream become items.
 module internal EventStreams =
@@ -393,7 +393,7 @@ type BinaryResponse internal (response: HttpResponseMessage) =
             match body with
             | Some stream -> return stream
             | None ->
-                let! stream = response.Content.ReadAsStreamAsync(defaultArg cancellationToken CancellationToken.None)
+                let! stream = response.Content.ReadAsStreamAsync()
                 body <- Some stream
                 return stream
         }
@@ -433,4 +433,4 @@ type BinaryResponse internal (response: HttpResponseMessage) =
     interface IAsyncDisposable with
         member _.DisposeAsync() =
             response.Dispose()
-            ValueTask.CompletedTask
+            ValueTask()

@@ -222,6 +222,10 @@ type ApiTransport
     static let initialBackoff = TimeSpan.FromSeconds 0.5
     static let maxBackoff = TimeSpan.FromSeconds 8.0
     static let maxRetryAfter = TimeSpan.FromSeconds 60.0
+    static let random = Random()
+
+    /// A random number in [0, 1), `Random` not being thread-safe.
+    static let nextDouble () = lock random random.NextDouble
 
     static let nonEmpty (value: string) =
         if String.IsNullOrWhiteSpace value then None else Some value
@@ -283,7 +287,7 @@ type ApiTransport
     static let backoff attempt =
         let delay = initialBackoff.TotalMilliseconds * Math.Pow(2.0, float (min attempt 16))
         let capped = min delay maxBackoff.TotalMilliseconds
-        TimeSpan.FromMilliseconds(capped * (0.5 + Random.Shared.NextDouble() / 2.0))
+        TimeSpan.FromMilliseconds(capped * (0.5 + nextDouble () / 2.0))
 
     /// `retry-after-ms`, else `Retry-After` in seconds or as an HTTP date.
     static let retryAfter (response: HttpResponseMessage) =
@@ -363,7 +367,7 @@ type ApiTransport
                       | ApiKey(_, param) -> cookies <- cookies @ [ $"{param}={Uri.EscapeDataString value}" ]
                   yield "User-Agent", userAgent
                   yield! fixedHeaders
-                  yield "@@HEADER_PREFIX@@-req-id", string (Random.Shared.NextInt64())
+                  yield "@@HEADER_PREFIX@@-req-id", Guid.NewGuid().ToString("N")
                   yield! options.Headers
                   yield! request.Headers ]
 
@@ -444,7 +448,7 @@ type ApiTransport
                 | Choice1Of2 response ->
                     use response = response
                     let status = int response.StatusCode
-                    let! body = response.Content.ReadAsByteArrayAsync(linked.Token)
+                    let! body = response.Content.ReadAsByteArrayAsync()
 
                     if status >= 200 && status < 300 then
                         log (Some status) None None

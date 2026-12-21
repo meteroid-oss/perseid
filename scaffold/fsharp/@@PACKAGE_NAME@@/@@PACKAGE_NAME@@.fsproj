@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <!-- .NET Core 3.0 and later, .NET 5 and later, Mono and Unity. -->
+    <TargetFramework>netstandard2.1</TargetFramework>
     <RootNamespace>@@PACKAGE_NAME@@</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
@@ -26,7 +27,10 @@
   <Import Project="Generated.props" />
 
   <ItemGroup>
+    <!-- The lowest FSharp.Core the SDK needs, not the one of the SDK building it: users may have older ones. -->
+    <PackageReference Update="FSharp.Core" Version="8.0.400" />
     <PackageReference Include="FSharp.Control.TaskSeq" Version="0.4.0" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
 
   <ItemGroup>

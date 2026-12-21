@@ -8,7 +8,7 @@ key, annotated (only `name` and `sdks` are required):
 #:schema https://raw.githubusercontent.com/meteroid-oss/perseid/main/perseid.schema.json
 spec = "openapi.json"               # path or https:// URL (JSON or YAML), what generate reads
 name = "Acme"                       # any case: "acme-api", "Acme API"... gives AcmeApi, acme_api, acme-api
-sdks = ["typescript", "python", "go"] # among rust, typescript, python, go, java, csharp
+sdks = ["typescript", "python", "go"] # among rust, typescript, python, go, java, csharp, fsharp
 idempotency_keys = false            # true when the API deduplicates POSTs by Idempotency-Key
 
 # Where the SDKs live: here, in a folder per language, unless set
@@ -96,7 +96,7 @@ of every key with its description and allowed values.
 |---|---|
 | `spec` | The OpenAPI document, a path relative to `perseid.toml` (`openapi.json` by default) or an `http(s)` URL |
 | `name` | The client name, in any form |
-| `sdks` | Among `rust`, `typescript`, `python`, `go`, `java`, `csharp` |
+| `sdks` | Among `rust`, `typescript`, `python`, `go`, `java`, `csharp`, `fsharp` (preview) |
 | `[headers]` | Headers every request sends unless the client or the call sets them. `{info.version}` in a value is the spec's `info.version`: `Acme-Version = "{info.version}"` pins each SDK release to the API version it was generated from. Names are HTTP tokens, values printable ASCII without quotes or backslashes |
 | `idempotency_keys` | `true` when the API deduplicates POST requests by `Idempotency-Key`: the SDKs send one with every POST and retry them. `false` by default: a POST is only retried when the caller gives it a key, as replaying it could apply it twice. A 429 is retried for every method |
 
@@ -222,7 +222,7 @@ from the spec's `info` and the license it asks for, and comments out the rest.
 
 ## Language tables
 
-`[rust]`, `[typescript]`, `[python]`, `[go]`, `[java]` and `[csharp]` override the settings of
+`[rust]`, `[typescript]`, `[python]`, `[go]`, `[java]`, `[csharp]` and `[fsharp]` override the settings of
 an SDK that `sdks` lists. A table for an SDK not listed fails. `perseid init` writes one per SDK,
 naming its package.
 
@@ -230,7 +230,7 @@ naming its package.
 |---|---|
 | `path` | Output directory, relative to the repository the SDK lives in. The language name by default |
 | `repo` | `owner/name` of the repository to generate into, over the top-level `repo` |
-| `package` | Crate, npm package, Python package, Go package, Java package, or C# root namespace and NuGet package. Derived from `name` by default |
+| `package` | Crate, npm package, Python package, Go package, Java package, or C# and F# root namespace and NuGet package. Derived from `name` by default |
 | `exclude` | Operation ids left out of this SDK only |
 | `base_url`, `timeout`, `webhooks`, `tests`, `round_trips`, `untagged_unions`, `header_prefix`, `user_agent`, `methods`, `context` | Over the [SDK defaults](#sdk-defaults) |
 

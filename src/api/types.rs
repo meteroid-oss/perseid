@@ -3011,7 +3011,8 @@ impl FieldType {
             Self::Uuid => "Guid".into(),
             Self::Decimal => "decimal".into(),
             Self::DateTime => "DateTimeOffset".into(),
-            Self::Date => "DateOnly".into(),
+            // .NET Standard has no `DateOnly`: the runtime writes every `DateTime` as a date.
+            Self::Date => "DateTime".into(),
             Self::JsonObject | Self::Union { .. } => "JsonValue".into(),
             Self::Nullable { inner } => format!("{} option", inner.to_fsharp_typename()).into(),
             Self::Map { value_ty } => {
