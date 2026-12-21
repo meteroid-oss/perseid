@@ -99,10 +99,7 @@ fn layout(language: &str, context: &Value) -> (PathBuf, Vec<(&'static str, PathB
         if context["round_trips"] == true {
             tasks.push(("api_round_trips", round_trips_dir(language, context)));
         }
-        // The F# SDK has no generated workflow tests yet.
-        if language != "fsharp" {
-            tasks.push(("api_workflows", round_trips_dir(language, context)));
-        }
+        tasks.push(("api_workflows", round_trips_dir(language, context)));
     }
     (runtime, tasks)
 }

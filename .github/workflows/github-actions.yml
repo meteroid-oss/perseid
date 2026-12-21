@@ -137,7 +137,7 @@ jobs:
       - name: Arazzo workflows against a mock server
         if: endsWith(matrix.spec, 'workflows.yaml')
         run: |
-          for language in typescript python go java rust csharp; do
+          for language in typescript python go java rust csharp fsharp; do
             tests/workflows/run.sh "$language" "$RUNNER_TEMP/sdk/$language"
           done
 

@@ -9,6 +9,8 @@
     <!-- Generated: the mock client and a test of each operation the tests can call. -->
     <Compile Include="PerseidMock.fs" Condition="Exists('PerseidMock.fs')" />
     <Compile Include="*OperationsTests.fs" />
+    <!-- Generated from the Arazzo files of `workflows` in perseid.toml. -->
+    <Compile Include="ArazzoWorkflowsTests.fs" Condition="Exists('ArazzoWorkflowsTests.fs')" />
     <!-- Generated with `round_trips = true` in perseid.toml. Add your own tests above it. -->
     <Compile Include="RoundTripsTests.fs" Condition="Exists('RoundTripsTests.fs')" />
   </ItemGroup>

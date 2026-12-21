@@ -22,4 +22,5 @@ case $lang in
   rust) cargo test --test arazzo_workflows ;;
   java) gradle --no-daemon -q --max-workers=1 test --tests '*ArazzoWorkflowsTest' ;;
   csharp) dotnet test --filter 'FullyQualifiedName~ArazzoWorkflowsTests' ;;
+  fsharp) dotnet test --filter 'FullyQualifiedName~ArazzoWorkflowsTests' ;;
 esac

@@ -78,8 +78,7 @@ decodes.
 - The manifests perseid writes on the first generation set up the runner.
 - `tests = false`, at the top level or in a language table, leaves them out and deletes the
   generated ones.
-- [Workflows](workflows.md) add tests calling a live server, from Arazzo files; F# does not
-  have them yet.
+- [Workflows](workflows.md) add tests calling a live server, from Arazzo files.
 
 ### Round trips
 
@@ -1054,8 +1053,8 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 ## F# (preview)
 
 The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
-`Result`. It is a preview: it does not yet have workflow tests. The [webhook
-verifier](customizing.md#webhooks) returns a `Result<unit, WebhookError>`.
+`Result`. It is a preview. The [webhook verifier](customizing.md#webhooks) returns a
+`Result<unit, WebhookError>`.
 
 ### Install
 
