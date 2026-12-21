@@ -82,8 +82,10 @@ type RequestBody =
     | JsonBody of string
     /// `application/x-www-form-urlencoded` fields.
     | FormBody of (string * string) list
-    /// Raw bytes of a media type.
-    | BinaryBody of byte[] * contentType: string
+    /// An upload, of its own media type, else `defaultType`.
+    | UploadBody of Upload * defaultType: string
+    /// `multipart/form-data` parts.
+    | MultipartBody of MultipartPart list
 
 /// What an operation sends, before the client adds credentials and its own headers.
 type ApiRequest =
@@ -179,9 +181,16 @@ module ApiRequest =
 
         { request with Body = FormBody fields }
 
-    /// Sends `bytes` as the body.
-    let binary (bytes: byte[]) contentType (request: ApiRequest) =
-        { request with Body = BinaryBody(bytes, contentType) }
+    /// Sends the JSON text `json` as the body.
+    let jsonText (json: string) (request: ApiRequest) = { request with Body = JsonBody json }
+
+    /// Sends `upload` as the body, of its own media type, else `contentType`.
+    let upload (upload: Upload) contentType (request: ApiRequest) =
+        { request with Body = UploadBody(upload, contentType) }
+
+    /// Sends `parts` as a `multipart/form-data` body.
+    let multipart (parts: MultipartPart list) (request: ApiRequest) =
+        { request with Body = MultipartBody parts }
 
     /// The security requirements of the operation.
     let security requirements (request: ApiRequest) =
@@ -192,6 +201,11 @@ type internal RawResponse =
     { Status: int
       Headers: Map<string, string list>
       Body: byte[] }
+
+/// A success response: read, or left to read as it arrives.
+type internal Reply =
+    | Read of RawResponse
+    | Unread of HttpResponseMessage
 
 /// Sends requests: authentication, retries with backoff, timeouts and error responses.
 type ApiTransport
@@ -312,10 +326,8 @@ type ApiTransport
         | JsonBody text -> m.Content <- new StringContent(text, Encoding.UTF8, "application/json")
         | FormBody fields ->
             m.Content <- new FormUrlEncodedContent(fields |> List.map (fun (k, v) -> Collections.Generic.KeyValuePair(k, v)))
-        | BinaryBody(bytes, contentType) ->
-            let content = new ByteArrayContent(bytes)
-            content.Headers.ContentType <- MediaTypeHeaderValue.Parse contentType
-            m.Content <- content
+        | UploadBody(upload, defaultType) -> m.Content <- upload.Content defaultType
+        | MultipartBody parts -> m.Content <- Multipart.content parts
 
         for name, value in headers do
             if not (m.Headers.TryAddWithoutValidation(name, value)) && not (isNull m.Content) then
@@ -323,10 +335,19 @@ type ApiTransport
 
         m
 
-    /// Sends `request`, retrying as the API allows, and returns the response of a success status.
-    member internal _.Send(request: ApiRequest, ?cancellationToken: CancellationToken) : Task<Result<RawResponse, ApiError>> =
+    /// A body read once cannot be sent again.
+    static let oneShot body =
+        match body with
+        | UploadBody(upload, _) -> upload.IsStream
+        | MultipartBody parts -> parts |> List.exists (fun p -> p.File |> Option.exists (fun f -> f.IsStream))
+        | _ -> false
+
+    /// Sends `request`, retrying as the API allows, and returns the response of a success status:
+    /// read, or with `unread` left to read, the timeout then bounding its headers only.
+    member internal _.Exchange
+        (request: ApiRequest, unread: bool, cancellationToken: CancellationToken)
+        : Task<Result<Reply, ApiError>> =
         task {
-            let cancellationToken = defaultArg cancellationToken CancellationToken.None
             let found = credentials (request.Security |> Option.defaultValue security)
             let mutable authQuery = []
             let mutable cookies = request.Cookies |> List.map (fun (k, v) -> $"{k}={Uri.EscapeDataString v}")
@@ -369,7 +390,7 @@ type ApiTransport
 
             while result.IsNone do
                 let started = Diagnostics.Stopwatch.StartNew()
-                let last = attempt >= options.MaxRetries
+                let last = attempt >= options.MaxRetries || oneShot request.Body
 
                 let log status error retryIn =
                     options.Log
@@ -392,7 +413,13 @@ type ApiTransport
                 let! outcome =
                     task {
                         try
-                            let! response = http.SendAsync(m, HttpCompletionOption.ResponseContentRead, linked.Token)
+                            let completion =
+                                if unread then
+                                    HttpCompletionOption.ResponseHeadersRead
+                                else
+                                    HttpCompletionOption.ResponseContentRead
+
+                            let! response = http.SendAsync(m, completion, linked.Token)
                             return Choice1Of2 response
                         with
                         | :? OperationCanceledException when cancellationToken.IsCancellationRequested -> return raise (OperationCanceledException cancellationToken)
@@ -411,6 +438,9 @@ type ApiTransport
                     let wait = backoff attempt
                     log None (Some error.Message) (Some wait)
                     do! Task.Delay(wait, linked.Token)
+                | Choice1Of2 response when unread && int response.StatusCode >= 200 && int response.StatusCode < 300 ->
+                    log (Some(int response.StatusCode)) None None
+                    result <- Some(Ok(Unread response))
                 | Choice1Of2 response ->
                     use response = response
                     let status = int response.StatusCode
@@ -419,7 +449,7 @@ type ApiTransport
                     if status >= 200 && status < 300 then
                         log (Some status) None None
                         let raw: RawResponse = { Status = status; Headers = headersOf response; Body = body }
-                        result <- Some(Ok raw)
+                        result <- Some(Ok(Read raw))
                     elif last || not (shouldRetry status idempotent) then
                         log (Some status) None None
 
@@ -441,6 +471,54 @@ type ApiTransport
                 attempt <- attempt + 1
 
             return result.Value
+        }
+
+    /// Sends `request`, retrying as the API allows, and returns the response of a success status.
+    member internal this.Send(request: ApiRequest, ?cancellationToken: CancellationToken) : Task<Result<RawResponse, ApiError>> =
+        task {
+            match! this.Exchange(request, false, defaultArg cancellationToken CancellationToken.None) with
+            | Ok(Read raw) -> return Ok raw
+            | Ok(Unread response) ->
+                use response = response
+                let! body = response.Content.ReadAsByteArrayAsync()
+
+                return
+                    Ok
+                        { Status = int response.StatusCode
+                          Headers = headersOf response
+                          Body = body }
+            | Error e -> return Error e
+        }
+
+    member private this.Stream(request, decode, cancellationToken) : Task<Result<EventStream<'T>, ApiError>> =
+        task {
+            match! this.Exchange(request, true, defaultArg cancellationToken CancellationToken.None) with
+            | Ok(Unread response) -> return Ok(new EventStream<'T>(response, decode response))
+            | Ok(Read raw) ->
+                let response = new HttpResponseMessage(enum<HttpStatusCode> raw.Status)
+                response.Content <- new ByteArrayContent(raw.Body)
+                return Ok(new EventStream<'T>(response, decode response))
+            | Error e -> return Error e
+        }
+
+    /// Sends `request` and returns the events of the response as they arrive.
+    member this.Events(request, ?cancellationToken) : Task<Result<EventStream<SseEvent>, ApiError>> =
+        this.Stream(request, EventStreams.raw, cancellationToken)
+
+    /// Sends `request` and returns the JSON data of the events of the response as they arrive.
+    member this.JsonEvents<'T>(request, ?cancellationToken) : Task<Result<EventStream<'T>, ApiError>> =
+        this.Stream(request, EventStreams.json<'T>, cancellationToken)
+
+    /// Sends `request` and returns the binary response, its body left to read.
+    member this.Binary(request, ?cancellationToken) : Task<Result<BinaryResponse, ApiError>> =
+        task {
+            match! this.Exchange(request, true, defaultArg cancellationToken CancellationToken.None) with
+            | Ok(Unread response) -> return Ok(new BinaryResponse(response))
+            | Ok(Read raw) ->
+                let response = new HttpResponseMessage(enum<HttpStatusCode> raw.Status)
+                response.Content <- new ByteArrayContent(raw.Body)
+                return Ok(new BinaryResponse(response))
+            | Error e -> return Error e
         }
 
     /// Sends `request` and reads the JSON body as a `'T`.

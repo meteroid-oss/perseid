@@ -18,11 +18,11 @@ use client = new {{ sdk.client_name }}Client() // reads {{ sdk.env_prefix }}_API
 {% macro signature(resource, op) -%}
     {%- set args = namespace(list=[]) -%}
     {%- for p in op.path_params %}{% set args.list = args.list + [m.param(p) ~ ": string"] %}{% endfor -%}
-    {%- set body = m.body_type(op) -%}
+    {%- set body = m.body_type(op, resource) -%}
     {%- if body %}{% set args.list = args.list + [("?" if op.request_body_optional | default(false) else "") ~ "body: " ~ body] %}{% endif -%}
     {%- for p in op.query_params + op.header_params %}{% set args.list = args.list + [("" if p.required else "?") ~ m.param(p.ident) ~ ": " ~ p.type.to_fsharp()] %}{% endfor -%}
     {%- set response = m.response_type(op) -%}
-    {%- set value = "byte[]" if op.response_is_binary | default(false) else ("string" if op.response_is_text | default(false) or op.response_is_event_stream else (response or "unit")) -%}
+    {%- set value = m.value_type(op) -%}
     {{ method(resource, op) }}({{ args.list | join(", ") }}) : Task<Result<{{ value }}, ApiError>>
 {%- endmacro %}
 

@@ -85,3 +85,12 @@ open FSharp.Control
     | Error error -> eprintfn "%s" error.Message)
 ```
 {% endif %}
+
+## Streaming and files
+
+An operation answering server-sent events returns an `EventStream<'T>`, an `IAsyncEnumerable` of
+each event's data as it arrives; an error ends it. Dispose of it once read.
+
+A binary body is an `Upload` (`Upload.FromBytes`, `Upload.FromStream`, `Upload.FromFile`), a
+multipart body a record of its fields, and a binary response a `BinaryResponse` to read with
+`ReadAsBytes()`, `OpenStream()` or `WriteToFile(path)`.

@@ -13,6 +13,25 @@ open System.Threading
 open System.Threading.Tasks
 open {{ sdk.package_name }}
 open {{ sdk.package_name }}.Models
+{%- for op in resource.operations if op.request_body_kind == "multipart" %}
+{%- set record = m.multipart_class(resource, op) %}
+{%- set names = op.multipart_fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "multipart body of `" ~ op.name ~ "`") %}
+
+/// <summary>The <c>multipart/form-data</c> fields of <c>{{ m.resource_class(resource.name) }}.{{ op.name | to_upper_camel_case }}</c>.</summary>
+type {{ record }} =
+    {
+{%- for field in op.multipart_fields %}
+{%- set doc = m.doc(field.description, "The `" ~ field.name ~ "` " ~ ("file" if field.is_file else "field") ~ ".") %}
+{{ doc | indent(8, true) }}
+{%- if field.is_file %}
+{%- set ty = "Upload list" if field.is_file_list else "Upload" %}
+        {{ names[loop.index0] }}: {{ ty }}{% if field.nullable or not field.required %} option{% endif %}
+{%- else %}
+        {{ names[loop.index0] }}: {{ m.field_type(field, record) }}
+{%- endif %}
+{%- endfor %}
+    }
+{%- endfor %}
 
 {{ m.doc(resource.description, "The `" ~ (resource.path | join(".")) ~ "` operations.") }}
 type {{ class_name }} internal (transport: ApiTransport) =
@@ -27,7 +46,7 @@ type {{ class_name }} internal (transport: ApiTransport) =
     /// <summary>The <c>{{ child.accessor }}</c> operations.</summary>
     member _.{{ child.accessor | to_upper_camel_case }} = {{ child.accessor | ident("camel", "fsharp") }}Api
 {%- endfor %}
-{%- for op in resource.operations if op.request_body_kind != "multipart" %}
+{%- for op in resource.operations %}
 {%- set method = op.name | to_upper_camel_case %}
 {#- Parameters: path, then the body, then required query, header and cookie parameters, then the
     optional ones. Each is `(name, F# identifier, type, kind, required, extra)`. -#}
@@ -39,7 +58,7 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- set ps.required = ps.required + [{"name": p, "id": id, "type": ty, "kind": "path"}] %}
 {%- set ps.taken = ps.taken + [id] %}
 {%- endfor %}
-{%- set body_type = m.body_type(op) %}
+{%- set body_type = m.body_type(op, resource) %}
 {%- set body_id = "body" if "body" not in ps.taken else "requestBody" %}
 {%- if body_type %}
 {%- set entry = {"name": "body", "id": body_id, "type": body_type, "kind": "body"} %}
@@ -61,11 +80,14 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- set ps.taken = ps.taken + [id] %}
 {%- endfor %}
 {%- set response = m.response_type(op) %}
-{%- if op.response_is_binary | default(false) %}{% set value = "byte[]" %}{% set send = "Bytes" %}
-{%- elif op.response_is_text | default(false) or op.response_is_event_stream %}{% set value = "string" %}{% set send = "Text" %}
-{%- elif response and op.response_may_be_empty | default(false) and op.pagination is not defined %}{% set value = response ~ " option" %}{% set send = "OptionalJson<" ~ response ~ ">" %}
-{%- elif response %}{% set value = response %}{% set send = "Json<" ~ response ~ ">" %}
-{%- else %}{% set value = "unit" %}{% set send = "Unit" %}
+{%- set value = m.value_type(op) %}
+{%- set event = m.event_type(op) %}
+{%- if op.response_is_event_stream %}{% set send = ("JsonEvents<" ~ event ~ ">") if event else "Events" %}
+{%- elif op.response_is_binary | default(false) %}{% set send = "Binary" %}
+{%- elif op.response_is_text | default(false) %}{% set send = "Text" %}
+{%- elif response and op.response_may_be_empty | default(false) and op.pagination is not defined %}{% set send = "OptionalJson<" ~ response ~ ">" %}
+{%- elif response %}{% set send = "Json<" ~ response ~ ">" %}
+{%- else %}{% set send = "Unit" %}
 {%- endif %}
 {%- set signature = namespace(list=[]) %}
 {%- for p in ps.required %}{% set signature.list = signature.list + [p.id ~ ": " ~ p.type] %}{% endfor %}
@@ -91,19 +113,74 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- endif %}
 {%- endfor %}
 {%- if body_type %}
-{%- set body_fn = "form" if op.request_body_is_form | default(false) else ("binary" if op.request_body_kind == "binary" else "json") %}
-{%- set body_arg = body_id if not (op.request_body_optional | default(false)) else none %}
-{%- if body_fn == "binary" %}
-{%- set content_type = m.str(op.request_body_content_type | default("application/octet-stream")) %}
-{%- if body_arg %}
-        |> ApiRequest.binary {{ body_id }} {{ content_type }}
-{%- else %}
-        |> fun r -> match {{ body_id }} with Some b -> ApiRequest.binary b {{ content_type }} r | None -> r
+{%- set optional = op.request_body_optional | default(false) %}
+{%- set source = "b" if optional else body_id %}
+{#- What the `_stream` twin sets to ask for events: a property of the body, or a multipart part. #}
+{%- set body_expr = namespace(text=source) %}
+{%- if op.stream_property is defined and op.request_body_schema_name is defined and not op.request_body_is_list and op.request_body_schema_name in types %}
+{%- set schema = types[op.request_body_schema_name] %}
+{%- set field_names = schema.fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "schema `" ~ schema.name ~ "`") %}
+{%- for field in schema.fields %}
+{%- if field.name == op.stream_property %}
+{%- set flag = "true" if field.required and not field.nullable else ("Skippable.Include(Some true)" if field.nullable and not field.required and (schema.name | to_upper_camel_case) in tri_state_types else "Some true") %}
+{%- set body_expr.text = "{ " ~ source ~ " with " ~ field_names[loop.index0] ~ " = " ~ flag ~ " }" %}
 {%- endif %}
-{%- elif body_arg %}
-        |> ApiRequest.{{ body_fn }} {{ body_id }}
+{%- endfor %}
+{%- endif %}
+{%- set lines = namespace(list=[]) %}
+{%- if op.request_body_kind == "multipart" %}
+{%- set names = op.multipart_fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "multipart body of `" ~ op.name ~ "`") %}
+{%- set parts = namespace(list=[]) %}
+{%- for field in op.multipart_fields %}
+{%- set member = source ~ "." ~ names[loop.index0] %}
+{%- set part_type = ("(Some " ~ m.str(field.content_type) ~ ")") if field.content_type is defined else "None" %}
+{%- set may_be_absent = field.nullable or not field.required %}
+{%- set item = "value" if may_be_absent else member %}
+{%- if field.is_file and field.is_file_list %}
+{%- set add = ["for upload in " ~ item ~ " do", "    yield Multipart.file " ~ m.str(field.name) ~ " upload " ~ part_type] %}
+{%- elif field.is_file %}
+{%- set add = ["yield Multipart.file " ~ m.str(field.name) ~ " " ~ item ~ " " ~ part_type] %}
 {%- else %}
-        |> fun r -> match {{ body_id }} with Some b -> ApiRequest.{{ body_fn }} b r | None -> r
+{%- set add = ["yield! Multipart.field " ~ m.str(field.name) ~ " (box " ~ item ~ ") " ~ part_type] %}
+{%- endif %}
+{%- if may_be_absent %}
+{%- set parts.list = parts.list + ["match " ~ member ~ " with", "| Some value ->"] %}
+{%- for line in add %}{% set parts.list = parts.list + ["    " ~ line] %}{% endfor %}
+{%- set parts.list = parts.list + ["| None -> ()"] %}
+{%- else %}
+{%- set parts.list = parts.list + add %}
+{%- endif %}
+{%- endfor %}
+{%- if op.stream_part is defined and op.response_is_event_stream %}
+{%- set parts.list = parts.list + ["yield! Multipart.field " ~ m.str(op.stream_part) ~ " (box true) None"] %}
+{%- endif %}
+{%- set lines.list = ["ApiRequest.multipart"] %}
+{%- for line in parts.list %}{% set lines.list = lines.list + [("    [ " if loop.first else "      ") ~ line] %}{% endfor %}
+{%- set lines.list = lines.list[:-1] + [lines.list[-1] ~ " ]"] if parts.list else ["ApiRequest.multipart []"] %}
+{%- elif op.request_body_kind == "binary" %}
+{%- set lines.list = ["ApiRequest.upload " ~ source ~ " " ~ m.str(op.request_body_content_type | default("application/octet-stream"))] %}
+{%- elif op.request_body_is_form | default(false) %}
+{%- set lines.list = ["ApiRequest.form " ~ body_expr.text] %}
+{%- else %}
+{%- set lines.list = ["ApiRequest.json " ~ (("(" ~ body_expr.text ~ ")") if body_expr.text != source else source)] %}
+{%- endif %}
+{%- if optional %}
+        |> fun r ->
+            match {{ body_id }} with
+            | Some b ->
+                r
+{%- for line in lines.list %}
+                {% if loop.first %}|> {% else %}   {% endif %}{{ line }}
+{%- endfor %}
+{%- if body_expr.text != source and op.request_body_kind != "multipart" and not (op.request_body_is_form | default(false)) %}
+            | None -> r |> ApiRequest.jsonText {{ m.str("{" ~ (op.stream_property | tojson) ~ ":true}") }}
+{%- else %}
+            | None -> r
+{%- endif %}
+{%- else %}
+{%- for line in lines.list %}
+        {% if loop.first %}|> {% else %}   {% endif %}{{ line }}
+{%- endfor %}
 {%- endif %}
 {%- endif %}
 {%- if op.security is defined %}
@@ -144,6 +221,4 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- endif %}
 {%- endif %}
 {%- endfor %}
-{%- for op in resource.operations if op.request_body_kind == "multipart" %}
-    // `{{ op.name }}` sends a multipart body, which this SDK version does not support yet.
-{%- endfor %}
+

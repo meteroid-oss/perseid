@@ -166,7 +166,7 @@ let run () =
             ] do
             let! result = client.Errors.RetrieveScenarioStatus (code)
             let error = failed result
-            equal expected ((sprintf "%A" error).Split (' ', '\n')[0])
+            equal expected ((sprintf "%A" error).Split(' ', '\n') |> Array.head)
             equal (Some code) error.StatusCode
             let body = error.Http.Value.TryDecode<JsonElement>().Value
             equal $"status {code}" (body.GetProperty("error").GetString ())
@@ -185,6 +185,87 @@ let run () =
         match List.last paged with
         | Error (Conflict e) -> equal 409 e.Status
         | other -> failwith $"expected a Conflict ending the pages, got %A{other}"
+
+        // Server-sent events: comments yield nothing, data lines join, the id persists and a
+        // retry applies to its own event.
+        let! topic = client.Streaming.RetrieveEventsStream(topic = "news")
+        use topic = ok topic
+        let! events = TaskSeq.toListAsync topic
+        equal
+            [ { Event = "greeting"; Data = "news"; Id = Some "1"; Retry = None }
+              { Event = "message"; Data = "line1\nline2"; Id = Some "1"; Retry = None }
+              { Event = "message"; Data = "{\"n\": 3}"; Id = Some "3"; Retry = Some 1500 } ]
+            (events |> List.map ok)
+        equal (Some "3") topic.LastEventId
+
+        // Events split across chunks anywhere, even inside a CRLF.
+        let! chunked = client.Streaming.RetrieveScenariosSse()
+        use chunked = ok chunked
+        let! events = TaskSeq.toListAsync chunked
+        equal
+            [ { Event = "message"; Data = "first"; Id = None; Retry = None }
+              { Event = "tick"; Data = "line1\nline2"; Id = Some "7"; Retry = None }
+              { Event = "message"; Data = "{\"n\": 3}"; Id = Some "7"; Retry = Some 2500 }
+              { Event = "message"; Data = "tail"; Id = Some "7"; Retry = None } ]
+            (events |> List.map ok)
+
+        match! client.Streaming.RetrieveScenariosSseError() with
+        | Error(Forbidden e) -> equal 403 e.Status
+        | other -> failwith $"expected a Forbidden stream, got %A{other}"
+
+        // The `_stream` twin asks for events and decodes their data until `[DONE]`.
+        let completion = CompletionRequest.Create "hi"
+        let! answer = client.Streaming.CreateCompletion completion
+        equal "HI" (ok answer).Text
+        let! chunks = client.Streaming.CreateCompletionStream completion
+        use chunks = ok chunks
+        let! deltas = TaskSeq.toListAsync chunks
+        equal "h,i" (deltas |> List.map (fun c -> (ok c).Delta) |> String.concat ",")
+        equal (Some "message") (chunks.LastEvent |> Option.map (fun e -> e.Event))
+
+        // Multipart: files, scalars, JSON objects and repeated list items.
+        let! uploaded =
+            client.Streaming.UploadFile
+                { File = Upload.FromBytes(Text.Encoding.UTF8.GetBytes "hello", "a.txt", "text/plain")
+                  Name = "doc"
+                  Count = Some 2
+                  Meta = Some(Health.Create "ok")
+                  Tags = Some [ "a"; "b" ] }
+        equal
+            "count=::2;file=a.txt:text/plain:hello;meta=:application/json:{\"status\":\"ok\"};name=::doc;tags=::a;tags=::b"
+            (ok uploaded).Status
+
+        // Binary bodies, as bytes or a stream, of the declared media type by default.
+        let! raw = client.Streaming.UploadContent("f1", Upload.FromBytes(Text.Encoding.UTF8.GetBytes "raw bytes"))
+        equal "application/octet-stream:raw bytes" (ok raw).Status
+        use streamed = new IO.MemoryStream(Text.Encoding.UTF8.GetBytes "streamed")
+        let! sent = client.Streaming.UploadContent("f1", Upload.FromStream streamed)
+        equal "application/octet-stream:streamed" (ok sent).Status
+        let! image = client.Wire.UpdateImage("42", Upload.FromBytes(Text.Encoding.UTF8.GetBytes "png"))
+        equal "42:image/png:png" (ok image).Status
+
+        // Binary responses, read as they arrive.
+        let all = [| for i in 0..255 -> byte i |]
+        let! blob = client.Content.DownloadBlob()
+        use blob = ok blob
+        equal (Some "application/octet-stream") blob.ContentType
+        let! stream = blob.OpenStream()
+        let first = Array.zeroCreate<byte> 32
+        do! stream.ReadExactlyAsync(first, 0, 32)
+        equal all[..31] first
+        let! rest = blob.ReadAsBytes()
+        equal all[32..] (ok rest)
+        let file = IO.Path.GetTempFileName()
+        let! blob = client.Content.DownloadBlob()
+        use blob = ok blob
+        let! written = blob.WriteToFile file
+        ok written
+        equal all (IO.File.ReadAllBytes file)
+        IO.File.Delete file
+        let! png = client.Content.DownloadImage()
+        use png = ok png
+        let! bytes = png.ReadAsBytes()
+        equal 24 (ok bytes).Length
 
         // PATCH bodies tell `null` from absent.
         let patch = { ItemPatch.Create () with Name = Some "renamed"; Note = Skippable.Include None }

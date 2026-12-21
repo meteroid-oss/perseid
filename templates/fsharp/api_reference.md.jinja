@@ -5,17 +5,14 @@
     {%- if name in api.types %}[`{{ name | to_upper_camel_case }}`]({{ docs.model_path(name) }}){% else %}`{{ name | to_upper_camel_case }}`{% endif -%}
 {%- endmacro -%}
 {% macro returns(op) -%}
-    {%- if op.response_is_event_stream %}the event stream, as text
-    {%- elif op.response_is_binary %}bytes
-    {%- elif op.response_is_text %}text
-    {%- elif op.response_body_schema_name is defined %}{{ model(op.response_body_schema_name) }}{% if op.response_body_is_list %} list{% endif %}
-    {%- elif op.response_body_json_type is defined %}`{{ m.response_type(op) }}`
-    {%- else %}nothing{% endif -%}
+    {%- if op.response_body_schema_name is defined and not op.response_is_event_stream %}{{ model(op.response_body_schema_name) }}{% if op.response_body_is_list %} list{% endif %}{% if op.response_may_be_empty | default(false) and op.pagination is not defined %} option{% endif %}
+    {%- elif op.response_is_event_stream and op.event_schema_name is defined and op.event_json_type is not defined %}`EventStream<`{{ model(op.event_schema_name) }}`>`
+    {%- else %}`{{ m.value_type(op) }}`{% endif -%}
 {%- endmacro -%}
 {% macro table(resource) -%}
 | Method | Request | Returns |
 | --- | --- | --- |
-{% for op in resource.operations if op.request_body_kind != "multipart" -%}
+{% for op in resource.operations -%}
 | `{{ docs.resource(resource.path) }}.{{ docs.method(op) }}`{% if op.deprecated %} (deprecated){% endif %} | `{{ op.method | upper }} {{ op.path }}` | {{ returns(op) }}{% if op.pagination is defined %}; `{{ docs.method(op) }}All` yields every {{ model(op.pagination.item_schema) }} |{% else %} |{% endif %}
 {% endfor -%}
 {%- endmacro -%}

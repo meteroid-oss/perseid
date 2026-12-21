@@ -405,7 +405,7 @@ open {{ sdk.package_name }}
 {%- endfor %}
 {%- for resource in api.resources %}
 {%- for op in resource.operations %}
-{%- for union, ty in [(op.request_body_union | default(""), op.request_body_json_type | default(none)), (op.response_body_union | default(""), op.response_body_json_type | default(none))] %}
+{%- for union, ty in [(op.request_body_union | default(""), op.request_body_json_type | default(none)), (op.response_body_union | default(""), op.response_body_json_type | default(none)), (m.event_union(op), op.event_json_type | default(none))] %}
 {%- set name = union | to_upper_camel_case %}
 {%- if union and ty is not none and name not in unions.names %}
 {%- set t = namespace(ty=ty) %}

@@ -65,14 +65,62 @@
 {%- else %}{{ ty }}{% endif %}
 {%- endmacro %}
 
-{# The type of a request body: its schema, a list of it, or its JSON type. -#}
-{% macro body_type(op) -%}
+{# The record of the fields of a `multipart/form-data` body. -#}
+{% macro multipart_class(resource, op) -%}
+{{ resource.name | to_upper_camel_case }}{{ op.name | to_upper_camel_case }}Body
+{%- endmacro %}
+
+{# The type of a request body: its schema, a list of it, its JSON type, an upload or the record of
+   its multipart fields. -#}
+{% macro body_type(op, resource) -%}
 {% if op.request_body_schema_name is defined -%}
 {{ op.request_body_schema_name | to_upper_camel_case }}{% if op.request_body_is_list | default(false) %} list{% endif %}
 {%- elif op.request_body_json_type is defined -%}
 {{ typed(op.request_body_json_type, op.request_body_union | to_upper_camel_case if op.request_body_union else "") }}
 {%- elif op.request_body_kind == "binary" -%}
-byte[]
+Upload
+{%- elif op.request_body_kind == "multipart" -%}
+{{ multipart_class(resource, op) }}
+{%- endif %}
+{%- endmacro %}
+
+{# The union named after the event schema of an event stream, when that schema is an alias of a
+   type holding a union; empty otherwise. -#}
+{% macro event_union(op) -%}
+{% if op.event_json_type is defined -%}
+{% set t = namespace(ty=op.event_json_type) -%}
+{% for _ in range(8) -%}
+{% if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif -%}
+{% endfor -%}
+{% if t.ty.is_union() %}{{ op.event_schema_name }}{% endif -%}
+{% endif -%}
+{%- endmacro %}
+
+{# The type of the data of each event of a stream naming its schema, empty for raw events. -#}
+{% macro event_type(op) -%}
+{% if op.event_json_type is defined -%}
+{% set union = event_union(op) -%}
+{{ typed(op.event_json_type, union | to_upper_camel_case if union else "") }}
+{%- elif op.event_schema_name is defined -%}
+{{ op.event_schema_name | to_upper_camel_case }}
+{%- endif %}
+{%- endmacro %}
+
+{# The value an operation returns, in its `Task<Result<_, ApiError>>`. -#}
+{% macro value_type(op) -%}
+{% set response = response_type(op) -%}
+{% if op.response_is_event_stream -%}
+EventStream<{{ event_type(op) or "SseEvent" }}>
+{%- elif op.response_is_binary | default(false) -%}
+BinaryResponse
+{%- elif op.response_is_text | default(false) -%}
+string
+{%- elif response and op.response_may_be_empty | default(false) and op.pagination is not defined -%}
+{{ response }} option
+{%- elif response -%}
+{{ response }}
+{%- else -%}
+unit
 {%- endif %}
 {%- endmacro %}
 

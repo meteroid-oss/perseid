@@ -1052,8 +1052,8 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 ## F# (preview)
 
 The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
-`Result`. It is a preview: it does not yet have streaming, multipart uploads, OAuth2 client
-credentials, per-call options, webhooks or generated tests other than round trips.
+`Result`. It is a preview: it does not yet have OAuth2 client credentials, per-call options,
+webhooks or generated tests other than round trips.
 
 ### Install
 
@@ -1103,6 +1103,43 @@ instead.
 A paginated operation `List` has a `ListAll` twin with the same parameters: an
 `IAsyncEnumerable<Result<'Item, ApiError>>` of every item of every page, fetched as it is read. An
 error is its last element.
+
+### Streaming
+
+An operation answering `text/event-stream` returns an `EventStream<'T>`: an
+`IAsyncEnumerable<Result<'T, ApiError>>` of the JSON data of each event, as it arrives, until a
+`[DONE]`. An error before the stream is the `Error` of the call; one during it, such as an `error`
+event or a broken connection, is its last element. A stream naming no schema gives each
+`SseEvent` (`Event`, `Data`, `Id`, `Retry`). `LastEventId` resumes it.
+
+```fsharp
+task {
+    match! client.Chat.CreateCompletionStream(request) with
+    | Ok stream ->
+        use stream = stream
+
+        do!
+            stream
+            |> TaskSeq.iter (function
+                | Ok chunk -> printf "%s" chunk.Delta
+                | Error error -> eprintfn "%s" error.Message)
+    | Error error -> eprintfn "%s" error.Message
+}
+```
+
+An operation that answers JSON or events by a body property such as `stream: true` has a
+`...Stream` twin setting it.
+
+### Files
+
+- A binary body is an `Upload`: `Upload.FromBytes(bytes, "a.png")`, `Upload.FromStream(stream)`
+  or `Upload.FromFile(path)`. A stream is read once, so the request is not retried.
+- A `multipart/form-data` body is a record of its fields, generated with the resource:
+  `{ File = Upload.FromFile "a.txt"; Purpose = "assistants" }`. Objects are sent as JSON parts,
+  lists as repeated parts.
+- A binary response is a `BinaryResponse`, read as it arrives: `ReadAsBytes()`,
+  `OpenStream()` or `WriteToFile(path)`, with its `ContentType` and `Headers`. Dispose of it
+  once read. The client's timeout bounds its headers, not the download.
 
 ### Models
 

@@ -1022,6 +1022,25 @@ fn fsharp_resources_come_after_the_resources_they_hold() {
     let order = fs::read_to_string(dir.path().join("fsharp/Features/Generated.props")).unwrap();
     let nulls = order.find("Api/ContentNullsApi.fs").unwrap();
     assert!(nulls < order.find("Api/ContentApi.fs").unwrap(), "{order}");
+    let read =
+        |path: &str| fs::read_to_string(dir.path().join("fsharp/Features").join(path)).unwrap();
+    let streaming = read("Api/StreamingApi.fs");
+    for code in [
+        "Task<Result<EventStream<CompletionChunk>, ApiError>> =",
+        "|> ApiRequest.json ({ body with Stream = Some true })",
+        "transport.JsonEvents<CompletionChunk>(request",
+        "Task<Result<EventStream<SseEvent>, ApiError>> =",
+        "type StreamingUploadFileBody =",
+        "        File: Upload\n",
+        "yield Multipart.file \"file\" body.File None",
+        "|> ApiRequest.upload body \"application/octet-stream\"",
+    ] {
+        assert!(streaming.contains(code), "{code}: {streaming}");
+    }
+    assert!(
+        read("Api/ContentApi.fs").contains("Task<Result<BinaryResponse, ApiError>> ="),
+        "binary responses are read as they arrive"
+    );
     let widgets = fs::read_to_string(dir.path().join("fsharp/Features/Api/WidgetsApi.fs")).unwrap();
     assert!(widgets.contains("member this.ListAll("), "{widgets}");
     assert!(
