@@ -27,7 +27,7 @@ const MANIFESTS: [&str; 8] = [
 
 /// Whether the scaffolded file `name` declares dependencies.
 pub fn is_manifest(name: &str) -> bool {
-    MANIFESTS.contains(&name) || name.ends_with(".csproj")
+    MANIFESTS.contains(&name) || name.ends_with(".csproj") || name.ends_with(".fsproj")
 }
 
 /// The new text of a manifest, and the dependencies it gained.
@@ -93,7 +93,8 @@ pub fn complete(config: &Config, sdk: &Sdk, dir: &Path) -> Result<Vec<PathBuf>> 
             }
         }
         _ => {
-            for (path, wanted) in scaffolded.iter().filter(|(p, _)| p.ends_with(".csproj")) {
+            let projects = |p: &str| p.ends_with(".csproj") || p.ends_with(".fsproj");
+            for (path, wanted) in scaffolded.iter().filter(|(p, _)| projects(p)) {
                 let tests = path.split('/').any(|p| p.ends_with(".Tests"));
                 if let (false, Some(current)) = (tests, read(path)) {
                     let props = ["Directory.Packages.props", "../Directory.Packages.props"];

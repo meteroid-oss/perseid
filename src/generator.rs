@@ -32,7 +32,7 @@ enum TemplateKind {
 }
 
 /// The names a template's file may take, which say what it renders per.
-pub(crate) const TEMPLATES: [&str; 11] = [
+pub(crate) const TEMPLATES: [&str; 12] = [
     "api_resource",
     "component_type",
     "operation_options",
@@ -44,6 +44,7 @@ pub(crate) const TEMPLATES: [&str; 11] = [
     "api_test_summary",
     "api_round_trips",
     "api_workflows",
+    "compile_order",
 ];
 
 /// Renders `tpl_name` with the API model as the SDK of `language` (`rs`, `ts`, `py`...) sees it,
@@ -78,9 +79,11 @@ pub(crate) fn generate_with_output_context(
     let tpl_kind = match tpl_base_name {
         "api_resource" => TemplateKind::ApiResource,
         "operation_options" => TemplateKind::OperationOptions,
-        "api_summary" | "component_type_summary" | "api_reference" | "summary" => {
-            TemplateKind::Summary
-        }
+        "api_summary"
+        | "component_type_summary"
+        | "api_reference"
+        | "summary"
+        | "compile_order" => TemplateKind::Summary,
         "api_test" => TemplateKind::Test,
         "api_test_summary" => TemplateKind::TestSummary,
         "api_round_trips" => TemplateKind::RoundTrips,
@@ -181,10 +184,10 @@ pub(crate) fn for_language(
         api.inline_aliases()?;
     }
     api.settle_object_unions(sdk);
-    if matches!(language, "java" | "cs") {
+    if matches!(language, "java" | "cs" | "fs") {
         api.inline_string_alias_bodies()?;
     }
-    if matches!(language, "cs" | "go" | "rs" | "py") {
+    if matches!(language, "cs" | "fs" | "go" | "rs" | "py") {
         api.inline_flattened_fields(language != "py")?;
     }
     Ok(())
@@ -367,12 +370,12 @@ impl Generator<'_> {
         let tpl_file_ext = self.tpl_file_ext;
         let basename = match (output_name, tpl_file_ext) {
             (Some(name), "ts") => name.to_lower_camel_case(),
-            (Some(name), "cs" | "java" | "kt" | "php") => name.to_upper_camel_case(),
+            (Some(name), "cs" | "fs" | "java" | "kt" | "php") => name.to_upper_camel_case(),
             (Some(name), "go") => go_file_stem(name.to_snake_case()),
             (Some(name), _) => name.to_snake_case(),
             (None, "py") => "__init__".to_owned(),
             (None, "rs") => "mod".to_owned(),
-            (None, "cs" | "java" | "kt") => "Summary".to_owned(),
+            (None, "cs" | "fs" | "java" | "kt") => "Summary".to_owned(),
             (None, "ts") => "index".to_owned(),
             (None, "go") => "models".to_owned(),
             (None, "rb") => "client".to_owned(),

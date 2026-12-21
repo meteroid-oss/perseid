@@ -945,6 +945,62 @@ fn csharp_init_and_generate_lay_out_a_dotnet_project() {
 }
 
 #[test]
+fn fsharp_init_and_generate_lay_out_a_dotnet_project_in_compilation_order() {
+    let dir = project_from("petstore.yaml", &["fsharp"]);
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let sdk = dir.path().join("fsharp");
+    let project = fs::read_to_string(sdk.join("Petstore/Petstore.fsproj")).unwrap();
+    assert!(project.contains("<Version>0.1.0</Version>"), "{project}");
+    assert!(
+        project.contains("<Import Project=\"Generated.props\" />"),
+        "{project}"
+    );
+    assert!(sdk.join("Petstore.sln").exists());
+    let order = fs::read_to_string(sdk.join("Petstore/Generated.props")).unwrap();
+    let position = |file: &str| {
+        order
+            .find(&format!("<Compile Include=\"{file}\" />"))
+            .unwrap_or_else(|| panic!("{file} is not compiled: {order}"))
+    };
+    assert!(position("Json.fs") < position("Models/Types.fs"));
+    assert!(position("Models/Types.fs") < position("Api/PetsApi.fs"));
+    assert!(position("Api/PetsApi.fs") < position("PetstoreClient.fs"));
+    for file in order.lines().filter_map(|l| l.split('"').nth(1)) {
+        assert!(sdk.join("Petstore").join(file).exists(), "{file}: {out}");
+    }
+    let models = fs::read_to_string(sdk.join("Petstore/Models/Types.fs")).unwrap();
+    assert!(models.contains("namespace rec Petstore.Models"), "{models}");
+    assert!(models.contains("Tag: string option"), "{models}");
+    assert!(
+        models.contains("| [<WireName(\"available\")>] Available"),
+        "{models}"
+    );
+    let api = fs::read_to_string(sdk.join("Petstore/Api/PetsApi.fs")).unwrap();
+    assert!(
+        api.contains("member _.Retrieve(petId: string, ?cancellationToken: CancellationToken) : Task<Result<Pet, ApiError>> ="),
+        "{api}"
+    );
+    assert!(api.contains("ApiRequest.segment (box petId)"), "{api}");
+}
+
+#[test]
+fn fsharp_resources_come_after_the_resources_they_hold() {
+    let dir = project_from("features.yaml", &["fsharp"]);
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let order = fs::read_to_string(dir.path().join("fsharp/Features/Generated.props")).unwrap();
+    let nulls = order.find("Api/ContentNullsApi.fs").unwrap();
+    assert!(nulls < order.find("Api/ContentApi.fs").unwrap(), "{order}");
+    let widgets = fs::read_to_string(dir.path().join("fsharp/Features/Api/WidgetsApi.fs")).unwrap();
+    assert!(widgets.contains("member this.ListAll("), "{widgets}");
+    assert!(
+        widgets.contains("Cursor(Some [ \"next_cursor\" ], None)"),
+        "{widgets}"
+    );
+}
+
+#[test]
 fn csharp_generates_streaming_auth_and_pagination() {
     let dir = project_from("features.yaml", &["csharp"]);
     let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);

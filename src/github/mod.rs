@@ -385,7 +385,7 @@ pub fn publishing(config: &Config, hub: &str) -> Result<Vec<String>> {
                 "Maven Central: verify the namespace of {} at https://central.sonatype.com/publishing/namespaces, then add MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD (a user token), GPG_SECRET_KEY and GPG_SECRET_KEY_PASSWORD secrets to {repo}",
                 text("java_package")
             ),
-            "csharp" => format!(
+            "csharp" | "fsharp" => format!(
                 "NuGet: add {repo} as a trusted publisher at https://www.nuget.org/account/trustedpublishing, then a NUGET_USER variable to {repo} naming the nuget.org user or organization owning that policy"
             ),
             _ => format!("Go: nothing, the tags of {repo} publish through the module proxy"),

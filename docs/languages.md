@@ -1047,3 +1047,73 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 - `ApiException.cs` is yours after the first generation. It formats its message with
   `ApiExceptionExtensions.Describe(statusCode, body)`: call it from the constructor of an older
   one, which reads `Acme API error (status 429): {body}`.
+
+## F# (preview)
+
+The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
+`Result`. It is a preview: it does not yet have typed unions (they are `JsonValue`), streaming,
+multipart uploads, OAuth2 client credentials, per-call options, webhooks or generated tests.
+
+### Install
+
+```sh
+dotnet add package Acme
+```
+
+.NET 8, with `FSharp.Control.TaskSeq` for paging.
+
+### Client
+
+```fsharp
+open Acme
+open Acme.Models
+
+use client = new AcmeClient({ AcmeClientOptions.Default with Token = Some "key"; MaxRetries = 5 })
+```
+
+`new AcmeClient()` reads `ACME_API_KEY` and `ACME_BASE_URL`. `AcmeClientOptions` is a record:
+`ApiKeys` maps API key schemes by name, `BasicAuth` takes a user name and password, `HttpClient`
+sends through a client of yours, and `Log` receives each attempt.
+
+### Calls and errors
+
+Each operation returns a `Task<Result<'T, ApiError>>`; nothing throws but cancellation. Path
+parameters and the body come first, then query and header parameters, the optional ones as F#
+optional arguments:
+
+```fsharp
+task {
+    match! client.Customers.List(limit = 10) with
+    | Ok page -> printfn "%A" page.Data
+    | Error(NotFound e) -> printfn "%s" e.Body
+    | Error(Timeout | Network _) -> printfn "unreachable"
+    | Error error -> printfn "%s" error.Message
+}
+```
+
+`ApiError` has a case per status (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`,
+`Conflict`, `UnprocessableEntity`, `RateLimited`, `ServerError`, `Status`), each with an
+`HttpError` of the `Status`, `Body` and `Headers`, whose `TryDecode<'E>()` reads the body as an
+error model; then `Timeout`, `Network` and `Decode`. `ApiResult.orThrow` raises an `ApiException`
+instead.
+
+### Pagination
+
+A paginated operation `List` has a `ListAll` twin with the same parameters: an
+`IAsyncEnumerable<Result<'Item, ApiError>>` of every item of every page, fetched as it is read. An
+error is its last element.
+
+### Models
+
+- Models are in `Models/Types.fs`, a `namespace rec`, so that they may refer to each other in any
+  order. `Generated.props` lists the sources in the order F# compiles them; the `.fsproj` imports
+  it and is yours.
+- Records: a property is an `option` unless required and not nullable. `Customer.Create(...)`
+  takes the required properties: `{ Customer.Create(id) with Email = Some "a@b.c" }`.
+- Nullable optional PATCH fields are `Skippable<'T option>`: `Skip` leaves them out,
+  `Include None` sends `null`.
+- Unknown properties are kept in `AdditionalProperties`, a `Map<string, JsonValue>`.
+- String enums are unions with `[<RequireQualifiedAccess>]`, plus an `Other of string` case for
+  values the SDK does not know. Integer enums are .NET enums.
+- Untyped JSON is a `JsonValue`, compared by content; `.Element` is its `JsonElement`.
+- `Json.serialize` and `Json.deserialize` read and write models as the API does.

@@ -1,0 +1,19 @@
+{% import "macros.fs.jinja" as m -%}
+{% set _ = set_summary_filename("Generated.props") -%}
+<!-- this file is @generated: the SDK's sources in the order F# compiles them. -->
+<Project>
+  <ItemGroup>
+    <Compile Include="Json.fs" />
+    <Compile Include="ApiError.fs" />
+    <Compile Include="Http.fs" />
+    <Compile Include="Pagination.fs" />
+    <Compile Include="Models/Types.fs" />
+{#- A resource uses the resources below it, which are deeper: the deepest come first. #}
+{%- for depth in range(16, 0, -1) %}
+{%- for resource in api.resources if resource.path | length == depth %}
+    <Compile Include="Api/{{ m.resource_class(resource.name) }}.fs" />
+{%- endfor %}
+{%- endfor %}
+    <Compile Include="{{ sdk.client_name }}Client.fs" />
+  </ItemGroup>
+</Project>

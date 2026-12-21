@@ -27,7 +27,7 @@ pub fn bootstrap(
         "typescript" => &["package.json"],
         "python" => &["pyproject.toml", "setup.py"],
         "go" => &["go.mod"],
-        "csharp" => &[],
+        "csharp" | "fsharp" => &[],
         _ => &["build.gradle", "build.gradle.kts", "pom.xml"],
     };
     let mut created = Vec::new();
@@ -45,7 +45,9 @@ pub fn bootstrap(
                 .any(|e| e.path().extension().is_some_and(|x| x == "sln"))
         })
     };
-    if manifests.iter().any(|m| dir.join(m).exists()) || (sdk.language == "csharp" && dotnet()) {
+    if manifests.iter().any(|m| dir.join(m).exists())
+        || (matches!(sdk.language, "csharp" | "fsharp") && dotnet())
+    {
         return Ok(created);
     }
     let examples = tracing::subscriber::with_default(tracing_subscriber::registry(), || {
@@ -189,6 +191,10 @@ fn package(
         "csharp" => {
             let name = context["package_name"].as_str().unwrap();
             json!({ "release-type": "simple", "extra-files": [format!("{name}/{name}.csproj")] })
+        }
+        "fsharp" => {
+            let name = context["package_name"].as_str().unwrap();
+            json!({ "release-type": "simple", "extra-files": [format!("{name}/{name}.fsproj")] })
         }
         _ => json!({
             "release-type": "simple",

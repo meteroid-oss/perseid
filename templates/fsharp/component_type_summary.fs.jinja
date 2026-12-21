@@ -1,0 +1,97 @@
+{% import "macros.fs.jinja" as m -%}
+{% set _ = set_summary_filename("Types.fs") -%}
+// this file is @generated
+namespace rec {{ sdk.package_name }}.Models
+
+#nowarn "44" // models may use deprecated models
+
+open System
+open System.Text.Json
+open System.Text.Json.Serialization
+open {{ sdk.package_name }}
+{% for _, type in api.types | items %}
+{%- set type_name = type.name | to_upper_camel_case %}
+{%- if type.kind == "struct" %}
+{%- set extra = type.additional_properties.value_type().to_fsharp() if type.additional_properties is defined else "JsonValue" %}
+{%- set names = type.fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
+{%- set factory = "New" if "Create" in names else "Create" %}
+
+{{ m.doc(type.description, "The `" ~ type.name ~ "` object.") }}
+{%- if type.deprecated %}
+[<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+type {{ type_name }} =
+    {
+{%- for field in type.fields %}
+{%- set doc = m.doc(field.description) %}
+{%- if doc %}
+{{ doc | indent(8, true) }}
+{%- endif %}
+        [<JsonPropertyName({{ m.str(field.name) }})>]
+{%- if field.required and field.nullable %}
+        [<WriteNull>]
+{%- endif %}
+        {{ names[loop.index0] }}: {{ m.field_type(field, type_name) }}
+{%- endfor %}
+{%- if extra is not none %}
+        /// <summary>The properties the API sent that this SDK version does not know.</summary>
+        [<ExtraProperties>]
+        {{ "AdditionalProperties" if "AdditionalProperties" not in names else "ExtraProperties" }}: Map<string, {{ extra }}>
+{%- endif %}
+    }
+{%- set params = namespace(list=[], fields=[]) %}
+{%- for field in type.fields %}
+{%- if field.required and not field.nullable %}
+{%- set params.list = params.list + [(names[loop.index0] | ident("camel", "fsharp")) ~ ": " ~ field.type.to_fsharp()] %}
+{%- set params.fields = params.fields + [names[loop.index0] ~ " = " ~ (names[loop.index0] | ident("camel", "fsharp"))] %}
+{%- elif not field.required and field.nullable and type_name in tri_state_types %}
+{%- set params.fields = params.fields + [names[loop.index0] ~ " = Skippable.Skip"] %}
+{%- else %}
+{%- set params.fields = params.fields + [names[loop.index0] ~ " = None"] %}
+{%- endif %}
+{%- endfor %}
+{%- if extra is not none %}
+{%- set params.fields = params.fields + [("AdditionalProperties" if "AdditionalProperties" not in names else "ExtraProperties") ~ " = Map.empty"] %}
+{%- endif %}
+
+    /// <summary>A <c>{{ type_name }}</c> of the required properties, the others left out.</summary>
+    static member {{ factory }}({{ params.list | join(", ") }}) : {{ type_name }} =
+        { {{ params.fields | join("\n          ") }} }
+{%- elif type.kind == "string_enum" %}
+{%- set cases = type["values"] | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
+{%- set other = "UnknownValue" if "Other" in cases else "Other" %}
+
+{{ m.doc(type.description, "The values of `" ~ type.name ~ "`.") }}
+{%- if type.deprecated %}
+[<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+[<RequireQualifiedAccess>]
+type {{ type_name }} =
+{%- for value in type["values"] %}
+{%- set doc = m.doc(type.value_descriptions[value] if type.value_descriptions is defined and value in type.value_descriptions else "") %}
+{%- if doc %}
+{{ doc | indent(4, true) }}
+{%- endif %}
+    | [<WireName({{ m.str(value) }})>] {{ cases[loop.index0] }}
+{%- endfor %}
+    /// <summary>A value this SDK version does not know, as a newer API may send.</summary>
+    | {{ other }} of string
+{%- elif type.kind == "integer_enum" %}
+{%- set variant_names = namespace(list=[]) %}
+{%- for variant in type.variants %}{% set variant_names.list = variant_names.list + [variant[0]] %}{% endfor %}
+{%- set cases = variant_names.list | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
+
+{{ m.doc(type.description, "The values of `" ~ type.name ~ "`.") }}
+{%- if type.deprecated %}
+[<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+type {{ type_name }} =
+{%- for variant in type.variants %}
+    | {{ cases[loop.index0] }} = {{ variant[1] }}L
+{%- endfor %}
+{%- elif type.kind == "struct_enum" %}
+
+{{ m.doc(type.description, "The `" ~ type.name ~ "` union, as JSON: typed unions come in a later version.") }}
+type {{ type_name }} = JsonValue
+{%- endif %}
+{%- endfor %}

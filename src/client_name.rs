@@ -344,7 +344,7 @@ pub fn collision(name: &str) -> Option<String> {
         ));
     }
     // The package segment (`com.public.api`, Go's `package default`) must not be a keyword.
-    let keyword = ["rust", "python", "go", "java", "typescript"]
+    let keyword = ["rust", "python", "go", "java", "typescript", "fsharp"]
         .into_iter()
         .filter_map(|language| crate::template::ident::keywords(language).ok())
         .flatten()

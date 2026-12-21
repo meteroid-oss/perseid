@@ -2995,6 +2995,40 @@ impl FieldType {
         }
     }
 
+    /// The F# type: options for nullable values, immutable lists and maps, and untyped JSON as a
+    /// `JsonValue`, which compares by content.
+    fn to_fsharp_typename(&self) -> Cow<'_, str> {
+        match self {
+            Self::Bool => "bool".into(),
+            Self::Int16 => "int16".into(),
+            Self::Int32 => "int".into(),
+            Self::Int64 => "int64".into(),
+            Self::UInt16 => "uint16".into(),
+            Self::UInt64 => "uint64".into(),
+            Self::Float => "float32".into(),
+            Self::Double => "float".into(),
+            Self::String | Self::Uri => "string".into(),
+            Self::Uuid => "Guid".into(),
+            Self::Decimal => "decimal".into(),
+            Self::DateTime => "DateTimeOffset".into(),
+            Self::Date => "DateOnly".into(),
+            Self::JsonObject | Self::Union { .. } => "JsonValue".into(),
+            Self::Nullable { inner } => format!("{} option", inner.to_fsharp_typename()).into(),
+            Self::Map { value_ty } => {
+                format!("Map<string, {}>", value_ty.to_fsharp_typename()).into()
+            }
+            Self::List { inner } | Self::Set { inner } => {
+                format!("{} list", inner.to_fsharp_typename()).into()
+            }
+            Self::SchemaRef {
+                inner: Some(ty), ..
+            } if matches!(ty.data, TypeData::StringAlias) => "string".into(),
+            Self::SchemaRef { name, .. } => name.to_upper_camel_case().into(),
+            Self::StringEnum { .. } => "string".into(),
+            Self::IntegerEnum { .. } => "int64".into(),
+        }
+    }
+
     fn to_go_typename(&self) -> Cow<'_, str> {
         match self {
             Self::Bool => "bool".into(),
@@ -3439,6 +3473,10 @@ impl minijinja::value::Object for FieldType {
             "to_csharp" => {
                 ensure_no_args(args, "to_csharp")?;
                 Ok(self.to_csharp_typename().into())
+            }
+            "to_fsharp" => {
+                ensure_no_args(args, "to_fsharp")?;
+                Ok(self.to_fsharp_typename().into())
             }
             "to_go" => {
                 ensure_no_args(args, "to_go")?;
@@ -4959,6 +4997,7 @@ mod nullable_tests {
         assert_eq!(ty.to_python_typename(), "t.List[t.Optional[str]]");
         assert_eq!(ty.to_java_typename(), "List<String>");
         assert_eq!(ty.to_csharp_typename(), "List<string?>");
+        assert_eq!(ty.to_fsharp_typename(), "string option list");
         assert_eq!(ty.to_kotlin_typename(), "List<String?>");
         // Slices are nil already.
         let nested = list(nullable(list(FieldType::Int32)));

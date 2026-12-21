@@ -33,7 +33,7 @@ pub(crate) fn type_names(language: &str, client: &str) -> BTreeSet<String> {
         "python" => PYTHON,
         "go" => GO,
         "java" => JAVA,
-        "csharp" => CSHARP,
+        "csharp" | "fsharp" => CSHARP,
         _ => &[],
     };
     let own: &[&str] = match language {
@@ -41,11 +41,15 @@ pub(crate) fn type_names(language: &str, client: &str) -> BTreeSet<String> {
         "typescript" => &["", "Request", "RequestContext"],
         "java" => &["", "HttpClient", "Options"],
         "csharp" => &["Client", "ClientOptions", "JsonContext"],
+        "fsharp" => &["Client", "ClientOptions"],
         "python" => &["", "Async", "Error", "Options"],
         "go" => &[""],
         _ => &[],
     };
     let mut names: BTreeSet<String> = external.iter().map(|n| (*n).to_owned()).collect();
+    if language == "fsharp" {
+        names.extend(FSHARP.iter().map(|n| (*n).to_owned()));
+    }
     names.extend(own.iter().map(|suffix| format!("{client}{suffix}")));
     names.extend(runtime_names(language, client));
     names
@@ -443,6 +447,25 @@ const JAVA: &[&str] = &[
     "ZonedDateTime",
 ];
 
+// FSharp.Core types and union cases generated code uses unqualified, on top of the .NET ones.
+const FSHARP: &[&str] = &[
+    "Async",
+    "Choice",
+    "Error",
+    "List",
+    "Map",
+    "None",
+    "Ok",
+    "Option",
+    "Result",
+    "Seq",
+    "Set",
+    "Some",
+    "Task",
+    "Unit",
+    "ValueOption",
+];
+
 // Ours, and those of the namespaces resources import, which would become ambiguous.
 const CSHARP: &[&str] = &[
     "Action",
@@ -717,6 +740,8 @@ mod tests {
             ("rust", "Paginator"),
             ("java", "AsyncPage"),
             ("csharp", "SseParser"),
+            ("fsharp", "ApiTransport"),
+            ("fsharp", "JsonValue"),
             ("python", "TaggedUnionModel"),
             ("typescript", "ErrorParsers"),
         ] {
@@ -732,6 +757,8 @@ mod tests {
     fn the_client_name_is_reserved() {
         assert!(reserved("java").contains("AcmeHttpClient"));
         assert!(reserved("csharp").contains("AcmeClient"));
+        assert!(reserved("fsharp").contains("AcmeClient"));
+        assert!(reserved("fsharp").contains("Result"));
         assert!(reserved("go").contains("Acme"));
         assert!(reserved("python").contains("AcmeError"));
         assert!(reserved("rust").contains("Acme"));

@@ -167,7 +167,7 @@ pub fn populate_env(
                         .format_with("\n", |line, f| f(&format_args!("* {line}")));
                     return Ok(format!("/**\n{lines}\n*/"));
                 }
-                "rust" | "csharp" => "///",
+                "rust" | "csharp" | "fsharp" => "///",
                 "go" => "//",
                 "ruby" => "#",
                 _ => {

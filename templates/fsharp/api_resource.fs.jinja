@@ -1,0 +1,149 @@
+{% import "macros.fs.jinja" as m -%}
+{% set class_name = m.resource_class(resource.name) -%}
+{% set _ = set_summary_filename(class_name ~ ".fs") -%}
+// this file is @generated
+namespace {{ sdk.package_name }}.Api
+
+#nowarn "44" // operations may use deprecated models
+
+open System
+open System.Collections.Generic
+open System.Text.Json
+open System.Threading
+open System.Threading.Tasks
+open {{ sdk.package_name }}
+open {{ sdk.package_name }}.Models
+
+{{ m.doc(resource.description, "The `" ~ (resource.path | join(".")) ~ "` operations.") }}
+type {{ class_name }} internal (transport: ApiTransport) =
+{%- for child in resource.children %}
+    let {{ child.accessor | ident("camel", "fsharp") }}Api = {{ m.resource_class(child.name) }}(transport)
+{%- endfor %}
+
+    /// <summary>What sends the requests of the resource.</summary>
+    member internal _.Transport = transport
+{%- for child in resource.children %}
+
+    /// <summary>The <c>{{ child.accessor }}</c> operations.</summary>
+    member _.{{ child.accessor | to_upper_camel_case }} = {{ child.accessor | ident("camel", "fsharp") }}Api
+{%- endfor %}
+{%- for op in resource.operations if op.request_body_kind != "multipart" %}
+{%- set method = op.name | to_upper_camel_case %}
+{#- Parameters: path, then the body, then required query, header and cookie parameters, then the
+    optional ones. Each is `(name, F# identifier, type, kind, required, extra)`. -#}
+{%- set ps = namespace(required=[], optional=[], taken=[]) %}
+{%- set styles = op.path_styles | default({}) %}
+{%- for p in op.path_params %}
+{%- set id = m.param(p) %}
+{%- set ty = styles[p].type.to_fsharp() if p in styles and styles[p].type is defined else "string" %}
+{%- set ps.required = ps.required + [{"name": p, "id": id, "type": ty, "kind": "path"}] %}
+{%- set ps.taken = ps.taken + [id] %}
+{%- endfor %}
+{%- set body_type = m.body_type(op) %}
+{%- set body_id = "body" if "body" not in ps.taken else "requestBody" %}
+{%- if body_type %}
+{%- set entry = {"name": "body", "id": body_id, "type": body_type, "kind": "body"} %}
+{%- if op.request_body_optional | default(false) %}{% set ps.optional = ps.optional + [entry] %}{% else %}{% set ps.required = ps.required + [entry] %}{% endif %}
+{%- set ps.taken = ps.taken + [body_id] %}
+{%- endif %}
+{%- for p in op.query_params %}
+{%- set id = m.param(p.ident) %}
+{%- set id = id ~ "Query" if id in ps.taken else id %}
+{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "query", "explode": p.explode, "doc": p.description | default("")} %}
+{%- if p.required %}{% set ps.required = ps.required + [entry] %}{% else %}{% set ps.optional = ps.optional + [entry] %}{% endif %}
+{%- set ps.taken = ps.taken + [id] %}
+{%- endfor %}
+{%- for p in op.header_params %}
+{%- set id = m.param(p.ident) %}
+{%- set id = id ~ "Header" if id in ps.taken else id %}
+{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "cookie" if p.cookie else "header", "doc": p.description | default("")} %}
+{%- if p.required %}{% set ps.required = ps.required + [entry] %}{% else %}{% set ps.optional = ps.optional + [entry] %}{% endif %}
+{%- set ps.taken = ps.taken + [id] %}
+{%- endfor %}
+{%- set response = m.response_type(op) %}
+{%- if op.response_is_binary | default(false) %}{% set value = "byte[]" %}{% set send = "Bytes" %}
+{%- elif op.response_is_text | default(false) or op.response_is_event_stream %}{% set value = "string" %}{% set send = "Text" %}
+{%- elif response and op.response_may_be_empty | default(false) and op.pagination is not defined %}{% set value = response ~ " option" %}{% set send = "OptionalJson<" ~ response ~ ">" %}
+{%- elif response %}{% set value = response %}{% set send = "Json<" ~ response ~ ">" %}
+{%- else %}{% set value = "unit" %}{% set send = "Unit" %}
+{%- endif %}
+{%- set signature = namespace(list=[]) %}
+{%- for p in ps.required %}{% set signature.list = signature.list + [p.id ~ ": " ~ p.type] %}{% endfor %}
+{%- for p in ps.optional %}{% set signature.list = signature.list + ["?" ~ p.id ~ ": " ~ p.type] %}{% endfor %}
+{%- set signature.list = signature.list + ["?cancellationToken: CancellationToken"] %}
+{%- set path = namespace(text=m.str(op.path)) %}
+{%- for p in ps.required if p.kind == "path" %}
+{%- set path.text = path.text | replace("{" ~ p.name ~ "}", "\" + ApiRequest.segment (box " ~ p.id ~ ") + \"") %}
+{%- endfor %}
+
+{{ m.doc(op.description, "`" ~ op.method | upper ~ " " ~ op.path ~ "`") | indent(4, true) }}
+{%- if op.deprecated %}
+    [<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+    member _.{{ method }}({{ signature.list | join(", ") }}) : Task<Result<{{ value }}, ApiError>> =
+        ApiRequest.create {{ m.str((resource.path | join(".")) ~ "." ~ op.name) }} {{ m.str(op.method) }} ({{ path.text | replace(" + \"\")", ")") }})
+{%- for p in ps.required + ps.optional if p.kind in ["query", "header", "cookie"] %}
+{%- set value_expr = "(Some " ~ p.id ~ ")" if p in ps.required else p.id %}
+{%- if p.kind == "query" %}
+        |> ApiRequest.query {{ m.str(p.name) }} {{ value_expr }} {{ "true" if p.explode else "false" }}
+{%- else %}
+        |> ApiRequest.{{ p.kind }} {{ m.str(p.name) }} {{ value_expr }}
+{%- endif %}
+{%- endfor %}
+{%- if body_type %}
+{%- set body_fn = "form" if op.request_body_is_form | default(false) else ("binary" if op.request_body_kind == "binary" else "json") %}
+{%- set body_arg = body_id if not (op.request_body_optional | default(false)) else none %}
+{%- if body_fn == "binary" %}
+{%- set content_type = m.str(op.request_body_content_type | default("application/octet-stream")) %}
+{%- if body_arg %}
+        |> ApiRequest.binary {{ body_id }} {{ content_type }}
+{%- else %}
+        |> fun r -> match {{ body_id }} with Some b -> ApiRequest.binary b {{ content_type }} r | None -> r
+{%- endif %}
+{%- elif body_arg %}
+        |> ApiRequest.{{ body_fn }} {{ body_id }}
+{%- else %}
+        |> fun r -> match {{ body_id }} with Some b -> ApiRequest.{{ body_fn }} b r | None -> r
+{%- endif %}
+{%- endif %}
+{%- if op.security is defined %}
+        |> ApiRequest.security [ {% for requirement in op.security %}[ {% for scheme in requirement %}{{ m.str(scheme) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% if not loop.last %}; {% endif %}{% endfor %} ]
+{%- endif %}
+        |> fun request -> transport.{{ send }}(request, ?cancellationToken = cancellationToken)
+{%- if op.pagination is defined %}
+{%- set pg = op.pagination %}
+{%- set page_param = (ps.required + ps.optional) | selectattr("kind", "equalto", "query") | selectattr("name", "equalto", pg.param) | first %}
+{%- if page_param and pg.item_schema in types and response %}
+{%- set item = pg.item_schema | to_upper_camel_case %}
+{%- set others = namespace(list=[]) %}
+{%- set read = "n.Deserialize<" ~ page_param.type ~ "> Json.options" %}
+{%- for p in ps.required %}
+{%- set others.list = others.list + [("(match next with Some n -> " ~ read ~ " | None -> " ~ p.id ~ ")") if p.id == page_param.id else p.id] %}
+{%- endfor %}
+{%- for p in ps.optional %}
+{%- set others.list = others.list + ["?" ~ p.id ~ " = " ~ (("(match next with Some n -> Some(" ~ read ~ ") | None -> " ~ p.id ~ ")") if p.id == page_param.id else p.id)] %}
+{%- endfor %}
+{%- set others.list = others.list + ["?cancellationToken = cancellationToken"] %}
+
+    /// <summary>Every item of <c>{{ method }}</c>, fetching the pages as the sequence is read; an error ends it.</summary>
+    member this.{{ method }}All({{ signature.list | join(", ") }}) : IAsyncEnumerable<Result<{{ item }}, ApiError>> =
+        Paging.items<{{ response }}, {{ item }}>
+            { Style =
+{%- if pg.style == "cursor" %}
+                Cursor({% if pg.next_cursor is defined %}Some [ {% for s in pg.next_cursor %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% else %}None{% endif %}, {% if pg.item_cursor is defined %}Some {{ m.str(pg.item_cursor) }}{% else %}None{% endif %})
+{%- elif pg.style == "page" %}
+                Number {{ pg.first_page }}L
+{%- else %}
+                Offset
+{%- endif %}
+              Items = [ {% for s in pg["items"] %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]
+{%- for key, field in [("has_more", "HasMore"), ("total_pages", "TotalPages"), ("total", "Total")] %}
+              {{ field }} = {% if pg[key] is defined %}Some [ {% for s in pg[key] %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% else %}None{% endif %}
+{%- endfor %} }
+            (fun next -> this.{{ method }}({{ others.list | join(", ") }}))
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+{%- for op in resource.operations if op.request_body_kind == "multipart" %}
+    // `{{ op.name }}` sends a multipart body, which this SDK version does not support yet.
+{%- endfor %}

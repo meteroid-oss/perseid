@@ -1,0 +1,37 @@
+{#- The API as F# names it, for api.md and the README's examples. An example is a
+    `{resource, operation, path_args, body, result, item}` the README receives. -#}
+{% import "macros.fs.jinja" as m %}
+
+{% macro title(name) %}{{ name | to_snake_case | replace("_", " ") | capitalize }}{% endmacro %}
+
+{% macro contents(resources) -%}
+    {%- for r in resources %}[{{ title(r.name) }}](#{{ r.name | to_kebab_case }}){% if not loop.last %} · {% endif %}{% endfor -%}
+{%- endmacro %}
+
+{% macro heading(resource) %}{{ "######"[:resource.path | length + 1] }} {{ title(resource.name) }}{% endmacro %}
+
+{#- The accessors from the client to the resource at `path`: `client.Workspaces.Peers`. -#}
+{% macro resource(path) %}client{% for a in path %}.{{ a | to_upper_camel_case }}{% endfor %}{% endmacro %}
+
+{% macro method(op) %}{{ op.name | to_upper_camel_case }}{% endmacro %}
+
+{% macro model_path(name) %}{{ sdk.package_name }}/Models/Types.fs{% endmacro %}
+
+{% macro resource_path(name) %}{{ sdk.package_name }}/Api/{{ m.resource_class(name) }}.fs{% endmacro %}
+
+{% macro literal(arg) -%}
+    {%- if arg.kind == "boolean" %}{{ "true" if arg.value else "false" }}
+    {%- elif arg.kind == "uuid" %}Guid.Parse({{ arg.value | tojson }})
+    {%- elif arg.kind == "date" %}{% set parts = arg.value | split("-") | list %}DateOnly({{ parts[0] | int }}, {{ parts[1] | int }}, {{ parts[2] | int }})
+    {%- elif arg.kind == "list" %}[ {% for item in arg["items"] %}{{ literal(item) }}{% if not loop.last %}; {% endif %}{% endfor %} ]
+    {%- elif arg.kind == "object" %}{{ arg.schema | to_upper_camel_case }}.Create(...)
+    {%- else %}{{ arg.value | tojson }}{% if arg.type == "Float" %}f{% elif arg.type == "Int64" %}L{% endif %}{% endif -%}
+{%- endmacro %}
+
+{#- The call of an example. -#}
+{% macro call(ex) -%}
+    {%- set out = namespace(args=[]) -%}
+    {%- for a in ex.path_args %}{% set out.args = out.args + [literal(a)] %}{% endfor -%}
+    {%- if ex.body %}{% set out.args = out.args + [literal({"kind": "object", "schema": ex.body.schema, "fields": ex.body.fields})] %}{% endif -%}
+    {{ resource(ex.resource_path) }}.{{ method(ex.operation) }}({{ out.args | join(", ") }})
+{%- endmacro %}

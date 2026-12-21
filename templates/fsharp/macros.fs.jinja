@@ -1,0 +1,71 @@
+{# Markdown text as XML doc text: escaped, with `code` spans as <c>. -#}
+{% macro xml(text) -%}
+{% set escaped = text | replace("&", "&amp;") | replace("<", "&lt;") | replace(">", "&gt;") -%}
+{% set parts = escaped | split("`") | list -%}
+{% if parts | length is odd and "```" not in escaped -%}
+{% for part in parts %}{% if loop.index is even %}<c>{{ part }}</c>{% else %}{{ part }}{% endif %}{% endfor %}
+{%- else -%}
+{{ escaped }}
+{%- endif %}
+{%- endmacro %}
+
+{# The XML doc of a Markdown description, `fallback` without one: its first paragraph as the
+   summary, the others as remarks. -#}
+{% macro doc(text, fallback="") -%}
+{% set text = text | default("", true) | trim -%}
+{% set text = text if text else fallback -%}
+{% if text -%}
+{% set blocks = text | split("\n\n") | list if "```" not in text else [text] -%}
+{% set out = namespace(lines=["<summary>", xml(blocks[0]), "</summary>"]) -%}
+{% if blocks | length > 1 -%}
+{% set out.lines = out.lines + ["<remarks>"] -%}
+{% for b in blocks[1:] %}{% set out.lines = out.lines + ["<para>", xml(b), "</para>"] %}{% endfor -%}
+{% set out.lines = out.lines + ["</remarks>"] -%}
+{% endif -%}
+{{ out.lines | join("\n") | to_doc_comment(style="fsharp") }}
+{%- endif %}
+{%- endmacro %}
+
+{# A camelCase parameter name, renamed when it is a keyword or a name the method uses itself. -#}
+{% macro param(name) -%}
+{% set id = name | ident("camel", "fsharp") -%}
+{% if id in ["cancellationToken", "transport", "request", "this", "task", "result"] %}{{ id }}Param{% else %}{{ id }}{% endif %}
+{%- endmacro %}
+
+{# The class of a resource: `ActivityApi` for both `activity` and a renamed `activity_api`. -#}
+{% macro resource_class(name) -%}
+{% set id = name | to_upper_camel_case -%}
+{{ id }}{% if not id is endingwith "Api" %}Api{% endif %}
+{%- endmacro %}
+
+{# The F# type of a field of a model of `owner`: an option unless required and not nullable,
+   `Skippable` when the model tells `null` from absent. -#}
+{% macro field_type(field, owner) -%}
+{% set ty = field.type.to_fsharp() -%}
+{% if not field.required and field.nullable and owner in tri_state_types %}Skippable<{{ ty }} option>
+{%- elif field.nullable or not field.required %}{{ ty }} option
+{%- else %}{{ ty }}{% endif %}
+{%- endmacro %}
+
+{# The type of a request body: its schema, a list of it, or its JSON type. -#}
+{% macro body_type(op) -%}
+{% if op.request_body_schema_name is defined -%}
+{{ op.request_body_schema_name | to_upper_camel_case }}{% if op.request_body_is_list | default(false) %} list{% endif %}
+{%- elif op.request_body_json_type is defined -%}
+{{ op.request_body_json_type.to_fsharp() }}
+{%- elif op.request_body_kind == "binary" -%}
+byte[]
+{%- endif %}
+{%- endmacro %}
+
+{# The type of a JSON response body, empty without one. -#}
+{% macro response_type(op) -%}
+{% if op.response_body_schema_name is defined -%}
+{{ op.response_body_schema_name | to_upper_camel_case }}{% if op.response_body_is_list | default(false) %} list{% endif %}
+{%- elif op.response_body_json_type is defined -%}
+{{ op.response_body_json_type.to_fsharp() }}
+{%- endif %}
+{%- endmacro %}
+
+{# An F# string literal. -#}
+{% macro str(text) %}{{ text | tojson }}{% endmacro %}
