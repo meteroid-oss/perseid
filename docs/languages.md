@@ -1054,7 +1054,8 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 ## F# (preview)
 
 The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
-`Result`. It is a preview: it does not yet have webhooks or workflow tests.
+`Result`. It is a preview: it does not yet have workflow tests. The [webhook
+verifier](customizing.md#webhooks) returns a `Result<unit, WebhookError>`.
 
 ### Install
 
