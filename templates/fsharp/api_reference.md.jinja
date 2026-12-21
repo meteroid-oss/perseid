@@ -20,8 +20,9 @@
 # {{ sdk.client_name }} API
 
 Every operation of the API, as a method of a `{{ sdk.client_name }}Client` (`client` below), by
-resource. Each method returns a `Task<Result<'T, ApiError>>` and takes an optional
-`cancellationToken`. A paginated operation also has an `All` method, an
+resource. Each method returns a `Task<Result<'T, ApiError>>` and takes optional
+`requestOptions` (a `RequestOptions`: headers, timeout, retries and idempotency key of the call)
+and `cancellationToken`. A paginated operation also has an `All` method, an
 `IAsyncEnumerable<Result<'Item, ApiError>>` of every item of every page. Models are in
 [`{{ sdk.package_name }}.Models`]({{ sdk.package_name }}/Models/Types.fs).
 {% if api.resources | length > 1 %}

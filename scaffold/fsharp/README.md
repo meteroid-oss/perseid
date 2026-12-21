@@ -34,9 +34,14 @@ overrides the base URL; what you set in `@@CLIENT_NAME@@ClientOptions` wins. Cre
 reuse it: it is thread-safe and pools connections. To send requests through your own `HttpClient`,
 set `HttpClient = Some httpClient`.
 
+When the API uses OAuth2 client credentials, set `ClientId` and `ClientSecret` (else
+`@@ENV_PREFIX@@_CLIENT_ID` and `@@ENV_PREFIX@@_CLIENT_SECRET`): the client then gets an access
+token on first use, keeps it until it is about to expire and gets another when the API rejects it.
+A `Token` takes precedence.
+
 Resources hang off the client as properties. Every method returns a
-`Task<Result<'T, ApiError>>` and takes an optional `cancellationToken`; optional parameters are
-F# optional arguments (`client.Pets.List(limit = 10)`).
+`Task<Result<'T, ApiError>>` and takes optional `requestOptions` and `cancellationToken`; optional
+parameters are F# optional arguments (`client.Pets.List(limit = 10)`).
 
 Models are immutable records: optional and nullable properties are `option`s, and
 `Model.Create(...)` takes the required ones, so `{ Model.Create(...) with Tag = Some "x" }` builds
@@ -64,11 +69,18 @@ error. `ApiResult.orThrow` turns a result into its value, raising an `ApiExcepti
 
 Connection errors, timeouts, 408, 429 and 5xx responses are retried twice with jittered backoff
 (0.5s, then 1s), honoring `Retry-After` and `retry-after-ms` up to a minute, when the request is
-idempotent, and 429 responses of every request. A request, retries included, times out after
-@@TIMEOUT@@ seconds.
+idempotent, and 429 responses of every request. Each attempt times out after @@TIMEOUT@@ seconds.
 
 ```fsharp
 let client = new @@CLIENT_NAME@@Client({ @@CLIENT_NAME@@ClientOptions.Default with MaxRetries = 5; Timeout = TimeSpan.FromSeconds 20.0 })
+```
+
+`RequestOptions` override them for one call, and add headers and an idempotency key:
+
+```fsharp
+let once = { RequestOptions.Default with MaxRetries = Some 0; Headers = [ "X-Trace-Id", "abc" ] }
+{% set example = call_of() | string -%}
+{{ (example[:-2] ~ "(requestOptions = once)") if example[-2:] == "()" else (example[:-1] ~ ", requestOptions = once)") }}
 ```
 {% if list %}
 ## Pagination

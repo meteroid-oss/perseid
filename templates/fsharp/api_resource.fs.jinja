@@ -92,7 +92,7 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- set signature = namespace(list=[]) %}
 {%- for p in ps.required %}{% set signature.list = signature.list + [p.id ~ ": " ~ p.type] %}{% endfor %}
 {%- for p in ps.optional %}{% set signature.list = signature.list + ["?" ~ p.id ~ ": " ~ p.type] %}{% endfor %}
-{%- set signature.list = signature.list + ["?cancellationToken: CancellationToken"] %}
+{%- set signature.list = signature.list + ["?requestOptions: RequestOptions", "?cancellationToken: CancellationToken"] %}
 {%- set path = namespace(text=m.str(op.path)) %}
 {%- for p in ps.required if p.kind == "path" %}
 {%- set path.text = path.text | replace("{" ~ p.name ~ "}", "\" + ApiRequest.segment (box " ~ p.id ~ ") + \"") %}
@@ -186,6 +186,7 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- if op.security is defined %}
         |> ApiRequest.security [ {% for requirement in op.security %}[ {% for scheme in requirement %}{{ m.str(scheme) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% if not loop.last %}; {% endif %}{% endfor %} ]
 {%- endif %}
+        |> ApiRequest.options requestOptions
         |> fun request -> transport.{{ send }}(request, ?cancellationToken = cancellationToken)
 {%- if op.pagination is defined %}
 {%- set pg = op.pagination %}
@@ -200,7 +201,7 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- for p in ps.optional %}
 {%- set others.list = others.list + ["?" ~ p.id ~ " = " ~ (("(match next with Some n -> Some(" ~ read ~ ") | None -> " ~ p.id ~ ")") if p.id == page_param.id else p.id)] %}
 {%- endfor %}
-{%- set others.list = others.list + ["?cancellationToken = cancellationToken"] %}
+{%- set others.list = others.list + ["?requestOptions = requestOptions", "?cancellationToken = cancellationToken"] %}
 
     /// <summary>Every item of <c>{{ method }}</c>, fetching the pages as the sequence is read; an error ends it.</summary>
     member this.{{ method }}All({{ signature.list | join(", ") }}) : IAsyncEnumerable<Result<{{ item }}, ApiError>> =

@@ -29,7 +29,7 @@
 {# A camelCase parameter name, renamed when it is a keyword or a name the method uses itself. -#}
 {% macro param(name) -%}
 {% set id = name | ident("camel", "fsharp") -%}
-{% if id in ["cancellationToken", "transport", "request", "this", "task", "result"] %}{{ id }}Param{% else %}{{ id }}{% endif %}
+{% if id in ["cancellationToken", "requestOptions", "transport", "request", "this", "task", "result"] %}{{ id }}Param{% else %}{{ id }}{% endif %}
 {%- endmacro %}
 
 {# The class of a resource: `ActivityApi` for both `activity` and a renamed `activity_api`. -#}

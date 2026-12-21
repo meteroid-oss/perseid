@@ -978,10 +978,16 @@ fn fsharp_init_and_generate_lay_out_a_dotnet_project_in_compilation_order() {
     );
     let api = fs::read_to_string(sdk.join("Petstore/Api/PetsApi.fs")).unwrap();
     assert!(
-        api.contains("member _.Retrieve(petId: string, ?cancellationToken: CancellationToken) : Task<Result<Pet, ApiError>> ="),
+        api.contains(
+            "member _.Retrieve(petId: string, ?requestOptions: RequestOptions, ?cancellationToken: CancellationToken)"
+        ),
         "{api}"
     );
     assert!(api.contains("ApiRequest.segment (box petId)"), "{api}");
+    assert!(
+        api.contains("|> ApiRequest.options requestOptions"),
+        "{api}"
+    );
 }
 
 #[test]

@@ -1052,8 +1052,7 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 ## F# (preview)
 
 The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
-`Result`. It is a preview: it does not yet have OAuth2 client credentials, per-call options,
-webhooks or generated tests other than round trips.
+`Result`. It is a preview: it does not yet have webhooks or generated tests other than round trips.
 
 ### Install
 
@@ -1074,8 +1073,11 @@ use client = new AcmeClient({ AcmeClientOptions.Default with Token = Some "key";
 ```
 
 `new AcmeClient()` reads `ACME_API_KEY` and `ACME_BASE_URL`. `AcmeClientOptions` is a record:
-`ApiKeys` maps API key schemes by name, `BasicAuth` takes a user name and password, `HttpClient`
-sends through a client of yours, and `Log` receives each attempt.
+`ApiKeys` maps API key schemes by name, `BasicAuth` takes a user name and password, `ClientId` and
+`ClientSecret` (else `ACME_CLIENT_ID` and `ACME_CLIENT_SECRET`) get OAuth2 tokens with the client
+credentials flow, `HttpClient` sends through a client of yours, and `Log` receives each attempt.
+Every operation also takes `requestOptions`: a `RequestOptions` record of the `Headers`,
+`Timeout`, `MaxRetries` and `IdempotencyKey` of the call.
 
 ### Calls and errors
 

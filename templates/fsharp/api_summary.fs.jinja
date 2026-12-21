@@ -20,7 +20,7 @@ type {{ sdk.client_name }}Client(options: {{ sdk.client_name }}ClientOptions) =
         Map
             [
 {%- for scheme in api.security_schemes %}
-              {{ m.str(scheme.name) }}, {% if scheme.kind == "api_key" %}ApiKey({{ m.str(scheme.in) }}, {{ m.str(scheme.param) }}){% elif scheme.kind == "basic" %}Basic{% else %}Bearer{% endif %}
+              {{ m.str(scheme.name) }}, {% if scheme.kind == "api_key" %}ApiKey({{ m.str(scheme.in) }}, {{ m.str(scheme.param) }}){% elif scheme.kind == "basic" %}Basic{% elif scheme.token_url %}OAuth2({{ m.str(scheme.token_url) }}, {{ m.str(scheme.scope or "") }}){% else %}Bearer{% endif %}
 {%- endfor %} ]
 
     static let security: string list list =

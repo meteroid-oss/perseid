@@ -41,7 +41,17 @@ type @@CLIENT_NAME@@ClientOptions =
         ApiKeys: Map<string, string>
         /// HTTP basic credentials: the user name and password.
         BasicAuth: (string * string) option
-        /// How long a request may take, retries included.
+        /// The OAuth2 client id of the client credentials flow, else `@@ENV_PREFIX@@_CLIENT_ID`. With
+        /// `ClientSecret` it makes the client fetch the access token of each OAuth2 scheme with a
+        /// token URL on first use, keep it until it is about to expire and fetch another when the API
+        /// rejects it. `Token` takes precedence.
+        ClientId: string option
+        /// The OAuth2 client secret, else `@@ENV_PREFIX@@_CLIENT_SECRET`.
+        ClientSecret: string option
+        /// Sends the OAuth2 client credentials as form fields of the token request, not as an HTTP
+        /// basic `Authorization` header.
+        OAuthClientAuthInBody: bool
+        /// How long each attempt at a request may take.
         Timeout: TimeSpan
         /// How often a failed request is retried.
         MaxRetries: int
@@ -61,6 +71,9 @@ type @@CLIENT_NAME@@ClientOptions =
           Token = None
           ApiKeys = Map.empty
           BasicAuth = None
+          ClientId = None
+          ClientSecret = None
+          OAuthClientAuthInBody = false
           Timeout = TimeSpan.FromSeconds(float @@TIMEOUT@@)
           MaxRetries = 2
           UserAgent = None
@@ -74,6 +87,29 @@ type SchemeKind =
     | Basic
     /// An API key in a `header`, `query` parameter or `cookie` named `param`.
     | ApiKey of location: string * param: string
+    /// A bearer token, which the client credentials flow gets from `tokenUrl` (absolute, or relative
+    /// to the base URL) for the space-separated `scope`.
+    | OAuth2 of tokenUrl: string * scope: string
+
+/// The settings of one call, overriding those of the client. Start from `RequestOptions.Default`.
+type RequestOptions =
+    {
+        /// Headers sent with the request, replacing those of the same name.
+        Headers: (string * string) list
+        /// How long each attempt may take, else the `Timeout` of the client.
+        Timeout: TimeSpan option
+        /// How often the request is retried, else the `MaxRetries` of the client.
+        MaxRetries: int option
+        /// The `Idempotency-Key` header, which makes a POST safe to retry.
+        IdempotencyKey: string option
+    }
+
+    /// The settings of the client.
+    static member Default =
+        { Headers = []
+          Timeout = None
+          MaxRetries = None
+          IdempotencyKey = None }
 
 /// A request body.
 type RequestBody =
@@ -102,6 +138,8 @@ type ApiRequest =
         /// The security requirements, when they differ from the API's: any one of them, each a
         /// set of schemes.
         Security: string list list option
+        /// The settings of this call.
+        Options: RequestOptions
     }
 
 /// Building requests.
@@ -116,7 +154,14 @@ module ApiRequest =
           Headers = []
           Cookies = []
           Body = NoBody
-          Security = None }
+          Security = None
+          Options = RequestOptions.Default }
+
+    /// Applies the settings of one call, when given.
+    let options (options: RequestOptions option) request =
+        match options with
+        | Some o -> { request with Options = o }
+        | None -> request
 
     let private text (value: obj) = Json.scalarText (Json.toElement value)
 
@@ -227,6 +272,10 @@ type ApiTransport
     /// A random number in [0, 1), `Random` not being thread-safe.
     static let nextDouble () = lock random random.NextDouble
 
+    /// Tokens are renewed this long before they expire, or at half their life when shorter.
+    static let tokenMargin = 60_000L
+    static let clock = Diagnostics.Stopwatch.StartNew()
+
     static let nonEmpty (value: string) =
         if String.IsNullOrWhiteSpace value then None else Some value
 
@@ -250,28 +299,70 @@ type ApiTransport
         options.HttpClient
         |> Option.defaultWith (fun () -> new HttpClient(Timeout = Threading.Timeout.InfiniteTimeSpan))
 
-    /// The credential of `scheme`, when the caller configured one.
-    let credential scheme =
+    let clientId = options.ClientId |> Option.orElse (env "@@ENV_PREFIX@@_CLIENT_ID")
+    let clientSecret = options.ClientSecret |> Option.orElse (env "@@ENV_PREFIX@@_CLIENT_SECRET")
+
+    /// The OAuth2 access token of each scheme and when it expires, in milliseconds of `clock`.
+    let tokens = Collections.Generic.Dictionary<string, string * int64>()
+
+    /// Serializes token requests: concurrent callers share one.
+    let gate = new SemaphoreSlim(1, 1)
+
+    /// Whether the caller configured a credential of `scheme`.
+    let configured scheme =
         match Map.tryFind scheme schemes with
-        | Some Bearer -> token |> Option.map (fun t -> scheme, Bearer, t)
-        | Some Basic ->
-            options.BasicAuth
-            |> Option.map (fun (user, password) ->
-                scheme, Basic, Convert.ToBase64String(Encoding.UTF8.GetBytes $"{user}:{password}"))
-        | Some(ApiKey _ as kind) ->
-            Map.tryFind scheme options.ApiKeys
-            |> Option.orElse token
-            |> Option.map (fun key -> scheme, kind, key)
-        | None -> None
+        | Some Bearer -> token.IsSome
+        | Some Basic -> options.BasicAuth.IsSome
+        | Some(ApiKey _) -> Map.containsKey scheme options.ApiKeys || token.IsSome
+        | Some(OAuth2 _) -> token.IsSome || (clientId.IsSome && clientSecret.IsSome)
+        | None -> false
 
-    /// The credentials of the first requirement the caller can meet, none when none applies.
-    let credentials (requirements: string list list) =
-        requirements
-        |> List.tryPick (fun requirement ->
-            let found = requirement |> List.choose credential
+    /// Forgets the access token of `scheme` the API rejected, unless a newer one replaced it.
+    let forget scheme (rejected: string) =
+        lock tokens (fun () ->
+            match tokens.TryGetValue scheme with
+            | true, (cached, _) when cached = rejected -> tokens.Remove scheme |> ignore
+            | _ -> ())
 
-            if found.Length = requirement.Length then Some found else None)
-        |> Option.defaultValue []
+    /// Whether the caller sets the `Authorization` header itself.
+    let overridesAuthorization (request: ApiRequest) =
+        Seq.concat [ options.Headers; request.Headers; request.Options.Headers ]
+        |> Seq.exists (fun (name, _) -> String.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase))
+
+    /// The access token and its lifetime in seconds of a token endpoint response.
+    static let grant (body: byte[]) =
+        let text = Encoding.UTF8.GetString body
+
+        try
+            use document = JsonDocument.Parse text
+            let root = document.RootElement
+
+            let accessToken =
+                if root.ValueKind = JsonValueKind.Object then
+                    match root.TryGetProperty "access_token" with
+                    | true, t when t.ValueKind = JsonValueKind.String && not (String.IsNullOrEmpty(t.GetString())) ->
+                        Some(t.GetString())
+                    | _ -> None
+                else
+                    None
+
+            let expiresIn =
+                match root.ValueKind, accessToken with
+                | JsonValueKind.Object, Some _ ->
+                    match root.TryGetProperty "expires_in" with
+                    | true, life when life.ValueKind = JsonValueKind.Number -> Some(life.GetDouble())
+                    | true, life when life.ValueKind = JsonValueKind.String ->
+                        match Double.TryParse(life.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture) with
+                        | true, seconds -> Some seconds
+                        | _ -> None
+                    | _ -> None
+                | _ -> None
+
+            match accessToken with
+            | Some t -> Ok(t, expiresIn)
+            | None -> Error(Decode("the token endpoint answered without an access_token", text))
+        with :? JsonException as e ->
+            Error(Decode($"the token endpoint response is not JSON: {e.Message}", text))
 
     static let isIdempotent (m: HttpMethod) =
         m = HttpMethod.Get
@@ -316,7 +407,12 @@ type ApiTransport
             request.Query @ authQuery
             |> List.map (fun (k, v) -> $"{Uri.EscapeDataString k}={Uri.EscapeDataString v}")
 
-        let path = baseUrl + request.Path
+        // The token endpoint of OAuth2 may be anywhere.
+        let path =
+            if request.Path.StartsWith "https://" || request.Path.StartsWith "http://" then
+                request.Path
+            else
+                baseUrl + request.Path
 
         match query with
         | [] -> Uri path
@@ -346,13 +442,18 @@ type ApiTransport
         | MultipartBody parts -> parts |> List.exists (fun p -> p.File |> Option.exists (fun f -> f.IsStream))
         | _ -> false
 
-    /// Sends `request`, retrying as the API allows, and returns the response of a success status:
-    /// read, or with `unread` left to read, the timeout then bounding its headers only.
-    member internal _.Exchange
-        (request: ApiRequest, unread: bool, cancellationToken: CancellationToken)
-        : Task<Result<Reply, ApiError>> =
+    /// Sends `request` with the credentials `found`, retrying as the API allows, and returns the
+    /// response of a success status: read, or with `unread` left to read, the timeout then bounding
+    /// its headers only. A `retrySafe` request is retried whatever its method.
+    member private _.Attempts
+        (
+            request: ApiRequest,
+            found: (string * SchemeKind * string) list,
+            unread: bool,
+            retrySafe: bool,
+            cancellationToken: CancellationToken
+        ) : Task<Result<Reply, ApiError>> =
         task {
-            let found = credentials (request.Security |> Option.defaultValue security)
             let mutable authQuery = []
             let mutable cookies = request.Cookies |> List.map (fun (k, v) -> $"{k}={Uri.EscapeDataString v}")
 
@@ -360,7 +461,8 @@ type ApiTransport
                 [ yield "Accept", "application/json, */*;q=0.8"
                   for _, kind, value in found do
                       match kind with
-                      | Bearer -> yield "Authorization", $"Bearer {value}"
+                      | Bearer
+                      | OAuth2 _ -> yield "Authorization", $"Bearer {value}"
                       | Basic -> yield "Authorization", $"Basic {value}"
                       | ApiKey("header", param) -> yield param, value
                       | ApiKey("query", param) -> authQuery <- authQuery @ [ param, value ]
@@ -371,11 +473,31 @@ type ApiTransport
                   yield! options.Headers
                   yield! request.Headers ]
 
+            let named name (header, _) =
+                String.Equals(header, name, StringComparison.OrdinalIgnoreCase)
+
             let headers =
-                if autoIdempotencyKey && request.Method = HttpMethod.Post then
+                if
+                    autoIdempotencyKey
+                    && not retrySafe
+                    && request.Method = HttpMethod.Post
+                    && not (headers |> List.exists (named "Idempotency-Key"))
+                then
                     headers @ [ "Idempotency-Key", $"auto_{Guid.NewGuid()}" ]
                 else
                     headers
+
+            // The headers of the call replace those of the same name.
+            let callHeaders =
+                request.Options.Headers
+                @ (request.Options.IdempotencyKey
+                   |> Option.map (fun key -> "Idempotency-Key", key)
+                   |> Option.toList)
+
+            let headers =
+                (headers
+                 |> List.filter (fun (name, _) -> not (callHeaders |> List.exists (named name))))
+                @ callHeaders
 
             let headers =
                 match cookies with
@@ -385,16 +507,20 @@ type ApiTransport
             let target = uri request authQuery
 
             let idempotent =
-                isIdempotent request.Method || headers |> List.exists (fun (k, _) -> k = "Idempotency-Key")
+                retrySafe
+                || isIdempotent request.Method
+                || headers |> List.exists (named "Idempotency-Key")
 
-            use timeout = new CancellationTokenSource(options.Timeout)
-            use linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token)
+            let timeout = request.Options.Timeout |> Option.defaultValue options.Timeout
+            let maxRetries = request.Options.MaxRetries |> Option.defaultValue options.MaxRetries |> max 0
             let mutable attempt = 0
             let mutable result = None
 
             while result.IsNone do
                 let started = Diagnostics.Stopwatch.StartNew()
-                let last = attempt >= options.MaxRetries || oneShot request.Body
+                let last = attempt >= maxRetries || oneShot request.Body
+                use attemptTimeout = new CancellationTokenSource(timeout)
+                use linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, attemptTimeout.Token)
 
                 let log status error retryIn =
                     options.Log
@@ -441,7 +567,7 @@ type ApiTransport
                 | Choice2Of2 error ->
                     let wait = backoff attempt
                     log None (Some error.Message) (Some wait)
-                    do! Task.Delay(wait, linked.Token)
+                    do! Task.Delay(wait, cancellationToken)
                 | Choice1Of2 response when unread && int response.StatusCode >= 200 && int response.StatusCode < 300 ->
                     log (Some(int response.StatusCode)) None None
                     result <- Some(Ok(Unread response))
@@ -470,11 +596,163 @@ type ApiTransport
                             | _ -> backoff attempt
 
                         log (Some status) None (Some wait)
-                        do! Task.Delay(wait, linked.Token)
+                        do! Task.Delay(wait, cancellationToken)
 
                 attempt <- attempt + 1
 
             return result.Value
+        }
+
+
+    /// Requests an access token with the client credentials grant, through the timeouts and retries
+    /// of any other request.
+    member private this.Grant
+        (tokenUrl: string, scope: string, cancellationToken: CancellationToken)
+        : Task<Result<string * float option, ApiError>> =
+        task {
+            // An absolute-path reference resolves against the origin of the base URL, any other
+            // relative one under it.
+            let endpoint =
+                if tokenUrl.Contains "://" then tokenUrl
+                elif tokenUrl.StartsWith "/" then Uri(baseUrl).GetLeftPart(UriPartial.Authority) + tokenUrl
+                else baseUrl + "/" + tokenUrl
+
+            let id, secret = clientId.Value, clientSecret.Value
+            let inBody = options.OAuthClientAuthInBody
+
+            let fields =
+                [ yield "grant_type", "client_credentials"
+                  if scope <> "" then
+                      yield "scope", scope
+                  if inBody then
+                      yield "client_id", id
+                      yield "client_secret", secret ]
+
+            // RFC 6749 2.3.1: the id and secret are form-encoded before the base64.
+            let basic () =
+                let pair = $"{WebUtility.UrlEncode id}:{WebUtility.UrlEncode secret}"
+                "Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes pair)
+
+            let request =
+                { ApiRequest.create "oauth.token" "POST" endpoint with
+                    Body = FormBody fields
+                    Headers = (if inBody then [] else [ basic () ])
+                    Security = Some [] }
+
+            // Another token is as good as the first: the request is safe to retry.
+            match! this.Attempts(request, [], false, true, cancellationToken) with
+            | Ok(Read raw) -> return grant raw.Body
+            | Ok(Unread response) ->
+                use response = response
+                let! body = response.Content.ReadAsByteArrayAsync()
+                return grant body
+            | Error e -> return Error e
+        }
+
+    /// The access token of the OAuth2 `scheme`: the one kept, else a new one.
+    member private this.Token
+        (scheme: string, tokenUrl: string, scope: string, cancellationToken: CancellationToken)
+        : Task<Result<string, ApiError>> =
+        task {
+            do! gate.WaitAsync(cancellationToken)
+
+            try
+                let cached =
+                    lock tokens (fun () ->
+                        match tokens.TryGetValue scheme with
+                        | true, (kept, expiresAt) when expiresAt > clock.ElapsedMilliseconds -> Some kept
+                        | _ -> None)
+
+                match cached with
+                | Some kept -> return Ok kept
+                | None ->
+                    match! this.Grant(tokenUrl, scope, cancellationToken) with
+                    | Error e -> return Error e
+                    | Ok(accessToken, expiresIn) ->
+                        let life =
+                            match expiresIn with
+                            | Some seconds -> int64 (max seconds 0.0 * 1000.0)
+                            | None -> Int64.MaxValue / 4L
+
+                        let expiresAt = clock.ElapsedMilliseconds + life - min tokenMargin (life / 2L)
+                        lock tokens (fun () -> tokens[scheme] <- (accessToken, expiresAt))
+                        return Ok accessToken
+            finally
+                gate.Release() |> ignore
+        }
+
+    /// The credential of `scheme`, which the caller configured.
+    member private this.Credential
+        (scheme: string, cancellationToken: CancellationToken)
+        : Task<Result<string * SchemeKind * string, ApiError>> =
+        task {
+            match Map.find scheme schemes with
+            | Basic ->
+                let user, password = options.BasicAuth.Value
+                return Ok(scheme, Basic, Convert.ToBase64String(Encoding.UTF8.GetBytes $"{user}:{password}"))
+            | ApiKey _ as kind ->
+                return Ok(scheme, kind, Map.tryFind scheme options.ApiKeys |> Option.orElse token |> Option.get)
+            | OAuth2(tokenUrl, scope) as kind when token.IsNone ->
+                match! this.Token(scheme, tokenUrl, scope, cancellationToken) with
+                | Ok accessToken -> return Ok(scheme, kind, accessToken)
+                | Error e -> return Error e
+            | Bearer
+            | OAuth2 _ -> return Ok(scheme, Bearer, token.Value)
+        }
+
+    /// The credentials of the first requirement the caller can meet, none when none applies.
+    member private this.Credentials
+        (requirements: string list list, cancellationToken: CancellationToken)
+        : Task<Result<(string * SchemeKind * string) list, ApiError>> =
+        task {
+            match requirements |> List.tryFind (List.forall configured) with
+            | None -> return Ok []
+            | Some requirement ->
+                let mutable found = []
+                let mutable failure = None
+
+                for scheme in requirement do
+                    if failure.IsNone then
+                        match! this.Credential(scheme, cancellationToken) with
+                        | Ok credential -> found <- found @ [ credential ]
+                        | Error e -> failure <- Some e
+
+                match failure with
+                | Some e -> return Error e
+                | None -> return Ok found
+        }
+
+    /// Sends `request`, retrying as the API allows, and returns the response of a success status:
+    /// read, or with `unread` left to read, the timeout then bounding its headers only. An OAuth2
+    /// access token the API rejects is replaced once.
+    member internal this.Exchange
+        (request: ApiRequest, unread: bool, cancellationToken: CancellationToken)
+        : Task<Result<Reply, ApiError>> =
+        task {
+            let requirements = request.Security |> Option.defaultValue security
+
+            match! this.Credentials(requirements, cancellationToken) with
+            | Error e -> return Error e
+            | Ok found ->
+                let! result = this.Attempts(request, found, unread, false, cancellationToken)
+
+                let fetched =
+                    found
+                    |> List.tryPick (fun (scheme, kind, value) ->
+                        match kind with
+                        | OAuth2 _ -> Some(scheme, value)
+                        | _ -> None)
+
+                match result, fetched with
+                | Error(Unauthorized _), Some(scheme, rejected) when
+                    not (oneShot request.Body) && not (overridesAuthorization request)
+                    ->
+                    forget scheme rejected
+
+                    match! this.Credentials(requirements, cancellationToken) with
+                    | Error e -> return Error e
+                    | Ok renewed -> return! this.Attempts(request, renewed, unread, false, cancellationToken)
+                | _ -> return result
         }
 
     /// Sends `request`, retrying as the API allows, and returns the response of a success status.
@@ -585,5 +863,7 @@ type ApiTransport
 
     interface IDisposable with
         member _.Dispose() =
+            gate.Dispose()
+
             if ownsClient then
                 http.Dispose()

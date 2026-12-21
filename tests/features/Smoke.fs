@@ -99,6 +99,114 @@ let run () =
             equal "unauthorized" (body.RootElement.GetProperty("error").GetString ())
         | other -> failwith $"expected Unauthorized, got {other}"
 
+        // OAuth2 client credentials: one token per client, renewed once when the API rejects it.
+        let oauth id secret inBody token =
+            new FeaturesClient (
+                { options with
+                    Token = token
+                    ClientId = Some id
+                    ClientSecret = Some secret
+                    OAuthClientAuthInBody = inBody
+                    MaxRetries = 0 }
+            )
+
+        let secret = "p@ss word"
+        let cachedId = scenarioId "oauth"
+
+        do!
+            task {
+                use cached = oauth cachedId secret false None
+                let! first = cached.Account.RetrieveMachine ()
+                equal $"Bearer at-{cachedId}-1||" (ok first).Status
+                let! second = cached.Account.RetrieveMachine ()
+                equal $"Bearer at-{cachedId}-1||" (ok second).Status
+            }
+
+        let! n = attempts cachedId
+        equal 1 n
+
+        let bodyId = scenarioId "oauth-body"
+        use inBody = oauth bodyId secret true None
+        let! fromBody = inBody.Account.RetrieveMachine ()
+        equal $"Bearer at-{bodyId}-1||" (ok fromBody).Status
+
+        let revokedId = scenarioId "oauth-revoked"
+        use revoked = oauth revokedId secret false None
+        let! renewed = revoked.Account.RetrieveMachine ()
+        equal $"Bearer at-{revokedId}-2||" (ok renewed).Status
+        let! n = attempts revokedId
+        equal 2 n
+
+        let concurrentId = scenarioId "oauth-concurrent"
+        use concurrent = oauth concurrentId secret false None
+
+        let! both =
+            Threading.Tasks.Task.WhenAll (concurrent.Account.RetrieveMachine (), concurrent.Account.RetrieveMachine ())
+
+        for result in both do
+            equal $"Bearer at-{concurrentId}-1||" (ok result).Status
+
+        let! n = attempts concurrentId
+        equal 1 n
+
+        use invalid = oauth (scenarioId "oauth-bad") "wrong" false None
+        let! rejected = invalid.Account.RetrieveMachine ()
+
+        match failed rejected with
+        | Unauthorized e ->
+            use body = JsonDocument.Parse e.Body
+            equal "invalid_client" (body.RootElement.GetProperty("error").GetString ())
+        | other -> failwith $"expected Unauthorized, got {other}"
+
+        use withToken = oauth cachedId secret false (Some "tok")
+        let! tokenFirst = withToken.Account.RetrieveMachine ()
+        equal "Bearer tok||" (ok tokenFirst).Status
+
+        // Per-call options: headers replace those of the operation, then retries, the idempotency key
+        // and a timeout of each attempt, the wait between them not counted.
+        let! traced =
+            client.EncodingApi.ListScenariosHeaders (
+                "acme",
+                xTraceId = "t1",
+                requestOptions = { RequestOptions.Default with Headers = [ "x-trace-id", "t2" ] }
+            )
+
+        equal "acme|t2" (ok traced).Status
+
+        let onceCall = scenarioId "flaky-call"
+
+        let! unretried =
+            client.Retries.RetrieveScenariosFlaky (
+                onceCall,
+                requestOptions = { RequestOptions.Default with MaxRetries = Some 0 }
+            )
+
+        equal (Some 503) (failed unretried).StatusCode
+        let! n = attempts onceCall
+        equal 1 n
+
+        let keyed = scenarioId "idempotent-call"
+
+        let! createdWithKey =
+            client.Retries.ScenariosIdempotent (
+                Payment.Create 5,
+                keyed,
+                "idem-1",
+                requestOptions = { RequestOptions.Default with IdempotencyKey = Some "idem-2" }
+            )
+
+        equal "attempts=2;key=idem-2" (ok createdWithKey).Status
+
+        let slowly = scenarioId "rate-limited-call"
+
+        let! waited =
+            client.Retries.RetrieveScenariosRateLimited (
+                slowly,
+                requestOptions = { RequestOptions.Default with Timeout = Some (TimeSpan.FromSeconds 1.5) }
+            )
+
+        equal "attempt=2" (ok waited).Status
+
         // Cancellation throws, as in every .NET API.
         use cancelled = new CancellationTokenSource ()
         cancelled.Cancel ()
