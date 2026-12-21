@@ -13,6 +13,7 @@ LANGUAGES = [
     ("Go", "#3fc6e8"),
     ("Java", "#f5873a"),
     ("C#", "#b07ce8"),
+    ("F#", "#6fd08c"),
 ]
 TAGLINE = "OpenAPI in, idiomatic SDKs out."
 SUBLINE = "Always in sync with your spec, all in your CI."

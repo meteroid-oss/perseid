@@ -10,7 +10,7 @@
 </p>
 
 
-perseid turns an OpenAPI or Swagger spec into SDKs in Rust, TypeScript, Python, Go, Java and C#.
+perseid turns an OpenAPI or Swagger spec into SDKs in Rust, TypeScript, Python, Go, Java, C# and F#.
 From the same spec it also builds a command line, an MCP server for AI agents and an API reference
 site. When the spec changes, a GitHub Action regenerates them all, opens a pull request, and
 publishes them to npm, PyPI, crates.io, Maven Central, NuGet and the Go proxy once you merge.
@@ -33,7 +33,7 @@ per SDK or per endpoint: a self-hosted alternative to Stainless, Speakeasy and F
 
 | Output | What it is |
 |---|---|
-| [**SDKs**](docs/languages.md) | Rust, TypeScript, Python (sync and async), Go, Java and C#. Resource namespaces, typed models and errors, pagination, retries, streaming, webhooks |
+| [**SDKs**](docs/languages.md) | Rust, TypeScript, Python (sync and async), Go, Java, C# and F# (preview). Resource namespaces, typed models and errors, pagination, retries, streaming, webhooks |
 | [**CLI**](packs/cli) | A command per operation, `acme customers list --limit 10`, with OAuth login, profiles, table, JSON or YAML output and `--dry-run`. Shipped with installers for the shell, PowerShell, Homebrew and npm |
 | [**MCP server, code mode**](packs/mcp) | A hosted MCP server over the TypeScript SDK, for claude.ai, ChatGPT and other web clients: a model searches the SDK and runs scripts against it in a sandbox. As an npm package, a Docker image, a Cloudflare Worker or a Claude Desktop bundle |
 | [**MCP server, local**](packs/cli#mcp-server) | `acme mcp`, a tool per operation, for Claude Code, Cursor and other clients with a shell |
@@ -90,7 +90,7 @@ try {
 ```
 
 <details>
-<summary>The same list in Python, Go, Rust, Java and C#</summary>
+<summary>The same list in Python, Go, Rust, Java, C# and F#</summary>
 
 ```python
 petstore = Petstore()  # reads PETSTORE_API_KEY
@@ -118,6 +118,13 @@ try (Petstore client = Petstore.fromEnv()) {
 ```csharp
 using var client = new PetstoreClient(); // reads PETSTORE_API_KEY
 await foreach (var pet in client.Pets.ListAsync()) Console.WriteLine(pet.Name);
+```
+
+```fsharp
+use client = new PetstoreClient() // reads PETSTORE_API_KEY
+match! client.Pets.List(status = PetStatus.Available) with
+| Ok page -> for pet in page.Data do printfn "%s" pet.Name
+| Error error -> eprintfn "%s" error.Message
 ```
 
 </details>
@@ -176,7 +183,7 @@ Details, sources, and where others are ahead: [comparison](docs/comparison.md).
 
 | Area | Support |
 |---|---|
-| Languages | Rust, TypeScript, Python (sync and async), Go, Java, C# |
+| Languages | Rust, TypeScript, Python (sync and async), Go, Java, C#, F# (preview) |
 | Requests | Typed errors by status, retries with backoff and `Retry-After`, idempotency keys, per-call timeouts and headers |
 | Auth | Bearer, basic, API keys, OAuth2 client credentials, token providers |
 | Data | Cursor, page and offset pagination, server-sent events, file uploads |
