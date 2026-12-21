@@ -94,6 +94,17 @@ and internal JsonValueConverter() =
 
     override _.Write(writer, value, _) = value.Element.WriteTo writer
 
+/// The types values are written as.
+module internal WireType =
+    /// The type of `value`: the union, not the class of its case, which F# compiles to a subclass.
+    let ofValue (value: obj) =
+        let t = value.GetType()
+
+        if not (isNull t.BaseType) && FSharpType.IsUnion(t.BaseType, true) then
+            t.BaseType
+        else
+            t
+
 type internal OptionConverter<'T>() =
     inherit JsonConverter<'T option>()
     override _.HandleNull = true
@@ -407,7 +418,7 @@ module Json =
     let toElement (value: obj) =
         match value with
         | null -> JsonSerializer.SerializeToElement(null, options)
-        | v -> JsonSerializer.SerializeToElement(v, v.GetType(), options)
+        | v -> JsonSerializer.SerializeToElement(v, WireType.ofValue v, options)
 
     /// The text of a scalar JSON value, as a query parameter, path segment or header carries it.
     let scalarText (element: JsonElement) =
@@ -517,7 +528,7 @@ module UnionRules =
         match value with
         | null -> ()
         | v ->
-            let element = JsonSerializer.SerializeToElement(v, v.GetType(), options)
+            let element = JsonSerializer.SerializeToElement(v, WireType.ofValue v, options)
 
             if element.ValueKind = JsonValueKind.Object then
                 for p in element.EnumerateObject() do
@@ -542,7 +553,7 @@ module UnionRules =
         | null -> ()
         | v ->
             writer.WritePropertyName contentProperty
-            JsonSerializer.Serialize(writer, v, v.GetType(), options)
+            JsonSerializer.Serialize(writer, v, WireType.ofValue v, options)
 
         writeProperties writer fields [ tag; contentProperty ] options
         writer.WriteEndObject()

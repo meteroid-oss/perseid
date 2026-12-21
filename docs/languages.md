@@ -71,13 +71,15 @@ decodes.
 | Go | `*_test.go` | `go test ./...` |
 | Java | `src/test/java/.../api/` | `gradle test`, with JUnit 5 |
 | C# | `Acme.Tests/` | `dotnet test`, with xUnit |
+| F# | `Acme.Tests/*OperationsTests.fs` | `dotnet test`, with xUnit |
 
 - Some operations get no test: those with required query or header parameters, multipart,
   binary or list bodies, or non-scalar path parameters.
 - The manifests perseid writes on the first generation set up the runner.
 - `tests = false`, at the top level or in a language table, leaves them out and deletes the
   generated ones.
-- [Workflows](workflows.md) add tests calling a live server, from Arazzo files.
+- [Workflows](workflows.md) add tests calling a live server, from Arazzo files; F# does not
+  have them yet.
 
 ### Round trips
 
@@ -1052,7 +1054,7 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 ## F# (preview)
 
 The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
-`Result`. It is a preview: it does not yet have webhooks or generated tests other than round trips.
+`Result`. It is a preview: it does not yet have webhooks or workflow tests.
 
 ### Install
 

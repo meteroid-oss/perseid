@@ -988,6 +988,14 @@ fn fsharp_init_and_generate_lay_out_a_dotnet_project_in_compilation_order() {
         api.contains("|> ApiRequest.options requestOptions"),
         "{api}"
     );
+    // The operation tests, which the test project compiles by name.
+    let tests = sdk.join("Petstore.Tests");
+    assert!(tests.join("PerseidMock.fs").exists(), "{out}");
+    let pets = fs::read_to_string(tests.join("PetsOperationsTests.fs")).unwrap();
+    assert!(
+        pets.contains("mock.Client.Pets.Retrieve(\"pet_id\")"),
+        "{pets}"
+    );
 }
 
 #[test]

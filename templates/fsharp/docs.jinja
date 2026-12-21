@@ -19,12 +19,14 @@
 
 {% macro resource_path(name) %}{{ sdk.package_name }}/Api/{{ m.resource_class(name) }}.fs{% endmacro %}
 
-{% macro literal(arg) -%}
+{#- A literal of `arg`; `models` qualifies the model names, `Models.` where they may clash. #}
+{% macro literal(arg, models="") -%}
     {%- if arg.kind == "boolean" %}{{ "true" if arg.value else "false" }}
     {%- elif arg.kind == "uuid" %}Guid.Parse({{ arg.value | tojson }})
     {%- elif arg.kind == "date" %}{% set parts = arg.value | split("-") | list %}DateTime({{ parts[0] | int }}, {{ parts[1] | int }}, {{ parts[2] | int }})
-    {%- elif arg.kind == "list" %}[ {% for item in arg["items"] %}{{ literal(item) }}{% if not loop.last %}; {% endif %}{% endfor %} ]
-    {%- elif arg.kind == "object" %}{{ arg.schema | to_upper_camel_case }}.Create(...)
+    {%- elif arg.kind == "list" %}[ {% for item in arg["items"] %}{{ literal(item, models) }}{% if not loop.last %}; {% endif %}{% endfor %} ]
+    {%- elif arg.kind == "enum" and arg.schema %}{{ models }}{{ arg.schema | to_upper_camel_case }}.{{ [arg.value | string] | enum_names | idents("pascal", "fsharp", "schema `" ~ arg.schema ~ "`") | first }}
+    {%- elif arg.kind == "object" %}{{ models }}{{ arg.schema | to_upper_camel_case }}.Create(...)
     {%- else %}{{ arg.value | tojson }}{% if arg.type == "Float" %}f{% elif arg.type == "Int64" %}L{% endif %}{% endif -%}
 {%- endmacro %}
 

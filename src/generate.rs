@@ -92,19 +92,17 @@ fn layout(language: &str, context: &Value) -> (PathBuf, Vec<(&'static str, PathB
         _ => tasks.push(("component_type_summary", models)),
     }
     tasks.push((API_REFERENCE, PathBuf::from(".")));
-    // The F# SDK has generated round trips only.
-    if context["tests"] == true && language == "fsharp" {
-        if context["round_trips"] == true {
-            tasks.push(("api_round_trips", round_trips_dir(language, context)));
-        }
-    } else if context["tests"] == true {
+    if context["tests"] == true {
         let tests = tests_dir(language, context);
         tasks.push(("api_test", tests.clone()));
         tasks.push(("api_test_summary", tests));
         if context["round_trips"] == true {
             tasks.push(("api_round_trips", round_trips_dir(language, context)));
         }
-        tasks.push(("api_workflows", round_trips_dir(language, context)));
+        // The F# SDK has no generated workflow tests yet.
+        if language != "fsharp" {
+            tasks.push(("api_workflows", round_trips_dir(language, context)));
+        }
     }
     (runtime, tasks)
 }
