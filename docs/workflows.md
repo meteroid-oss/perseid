@@ -118,3 +118,4 @@ another having run, nor on its state. Each language's filter runs one:
 | Go | `arazzo_workflows_test.go` | `go test -run TestArazzo_CustomerLifecycle` |
 | Java | `src/test/java/.../api/ArazzoWorkflowsTest.java` | `gradle test --tests '*ArazzoWorkflowsTest.customerLifecycle'` |
 | C# | `Acme.Tests/ArazzoWorkflowsTests.cs` | `dotnet test --filter 'FullyQualifiedName~ArazzoWorkflowsTests.CustomerLifecycle'` |
+| F# | `Acme.Tests/ArazzoWorkflowsTests.fs` | `dotnet test --filter 'FullyQualifiedName~ArazzoWorkflowsTests.CustomerLifecycle'` |

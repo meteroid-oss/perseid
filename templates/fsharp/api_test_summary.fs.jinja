@@ -1,0 +1,50 @@
+{% set _ = set_summary_filename("PerseidMock.fs") -%}
+// this file is @generated
+namespace {{ sdk.package_name }}.Tests
+
+open System
+open System.Net
+open System.Net.Http
+open System.Net.Http.Headers
+open System.Text
+open System.Threading.Tasks
+open {{ sdk.package_name }}
+
+/// The HTTP handler of the generated tests: every request gets the same canned response.
+[<Sealed>]
+type PerseidMock(status: int, contentType: string option, body: string) =
+    inherit HttpMessageHandler()
+
+    let requests = ResizeArray<string>()
+    let mutable client: {{ sdk.client_name }}Client option = None
+
+    /// The method and path of each request.
+    member _.Requests = List.ofSeq requests
+
+    /// A client answering every request with the response.
+    member this.Client =
+        match client with
+        | Some existing -> existing
+        | None ->
+            let created =
+                new {{ sdk.client_name }}Client(
+                    { {{ sdk.client_name }}ClientOptions.Default with
+                        BaseUrl = Some "http://localhost"
+                        MaxRetries = 0
+                        HttpClient = Some(new HttpClient(this, false)) }
+                )
+
+            client <- Some created
+            created
+
+    override _.SendAsync(request, _) =
+        requests.Add $"{request.Method} {request.RequestUri.AbsolutePath}"
+        let content = new ByteArrayContent(Encoding.UTF8.GetBytes body)
+        contentType |> Option.iter (fun t -> content.Headers.ContentType <- MediaTypeHeaderValue.Parse t)
+        Task.FromResult(new HttpResponseMessage(enum<HttpStatusCode> status, Content = content, RequestMessage = request))
+
+    override _.Dispose(disposing) =
+        if disposing then
+            client |> Option.iter (fun c -> (c :> IDisposable).Dispose())
+
+        base.Dispose(disposing)

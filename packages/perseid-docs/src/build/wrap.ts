@@ -2,7 +2,7 @@ const OPEN: Record<string, string> = { "(": ")", "{": "}", "[": "]" };
 const CLOSE = new Set(Object.values(OPEN));
 
 /** Import lines, kept whole and followed by a blank line. */
-const IMPORT = /^(import |use |from \S+ import |using )/;
+const IMPORT = /^(import |use |from \S+ import |using |open )/;
 
 /** Languages accepting a comma after the last argument of a call broken over lines. */
 const CALL_TRAILING_COMMA = new Set(["typescript", "python", "go", "rust"]);
@@ -11,7 +11,7 @@ const CALL_TRAILING_COMMA = new Set(["typescript", "python", "go", "rust"]);
  * argument per line, recursively: the one-line calls perseid writes, laid out the way a
  * formatter would. A lone object argument is hugged: `create({` … `})`. */
 export function wrap(code: string, language: string, width = 54): string {
-  const unit = language === "go" ? "\t" : ["csharp", "java", "python", "rust"].includes(language) ? "    " : "  ";
+  const unit = language === "go" ? "\t" : ["csharp", "fsharp", "java", "python", "rust"].includes(language) ? "    " : "  ";
   const lines = code.split("\n");
   const imports = lines.findIndex((line) => !IMPORT.test(line));
   let start = Math.max(imports, 0);

@@ -46,6 +46,9 @@ impl std::fmt::Display for Change {
 /// The template of `api.md`, the API reference at the root of every SDK.
 const API_REFERENCE: &str = "api_reference";
 
+/// The template of the F# SDK's `.props` file, which lists its sources in compilation order.
+const COMPILE_ORDER: &str = "compile_order";
+
 /// Where each template renders to, and where the runtime goes, relative to the SDK root.
 fn layout(language: &str, context: &Value) -> (PathBuf, Vec<(&'static str, PathBuf)>) {
     let runtime = PathBuf::from(match language {
@@ -54,7 +57,7 @@ fn layout(language: &str, context: &Value) -> (PathBuf, Vec<(&'static str, PathB
             .as_str()
             .unwrap()
             .replace(['.', '-'], "_"),
-        "csharp" => context["package_name"].as_str().unwrap().to_owned(),
+        "csharp" | "fsharp" => context["package_name"].as_str().unwrap().to_owned(),
         "java" => format!(
             "src/main/java/{}",
             context["java_package"].as_str().unwrap().replace('.', "/")
@@ -63,7 +66,7 @@ fn layout(language: &str, context: &Value) -> (PathBuf, Vec<(&'static str, PathB
     });
     let (api, models) = match language {
         "go" => (runtime.clone(), runtime.clone()),
-        "csharp" => (runtime.join("Api"), runtime.join("Models")),
+        "csharp" | "fsharp" => (runtime.join("Api"), runtime.join("Models")),
         _ => (runtime.join("api"), runtime.join("models")),
     };
     let summary = match language {
@@ -80,6 +83,10 @@ fn layout(language: &str, context: &Value) -> (PathBuf, Vec<(&'static str, PathB
         "csharp" => {
             tasks.push(("operation_options", api));
             tasks.push(("component_type_summary", models));
+        }
+        "fsharp" => {
+            tasks.push(("component_type_summary", models));
+            tasks.push((COMPILE_ORDER, runtime.clone()));
         }
         "go" => {}
         _ => tasks.push(("component_type_summary", models)),
@@ -128,7 +135,7 @@ fn tests_dir(language: &str, context: &Value) -> PathBuf {
             "src/test/java/{}/api",
             context["java_package"].as_str().unwrap().replace('.', "/")
         ),
-        "csharp" => format!("{package}.Tests"),
+        "csharp" | "fsharp" => format!("{package}.Tests"),
         _ => ".".to_owned(),
     })
 }
@@ -139,6 +146,7 @@ pub(crate) fn extension(language: &str) -> &str {
         "typescript" => "ts",
         "python" => "py",
         "csharp" => "cs",
+        "fsharp" => "fs",
         other => other,
     }
 }
@@ -254,6 +262,7 @@ fn render(
             .map(|(template, output)| {
                 let output_extension = match template {
                     API_REFERENCE => "md",
+                    COMPILE_ORDER => "props",
                     _ => extension,
                 };
                 (template.to_owned(), output, output_extension.to_owned())

@@ -945,6 +945,125 @@ fn csharp_init_and_generate_lay_out_a_dotnet_project() {
 }
 
 #[test]
+fn fsharp_init_and_generate_lay_out_a_dotnet_project_in_compilation_order() {
+    let dir = project_from("petstore.yaml", &["fsharp"]);
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let sdk = dir.path().join("fsharp");
+    let project = fs::read_to_string(sdk.join("Petstore/Petstore.fsproj")).unwrap();
+    assert!(project.contains("<Version>0.1.0</Version>"), "{project}");
+    assert!(
+        project.contains("<Import Project=\"Generated.props\" />"),
+        "{project}"
+    );
+    assert!(sdk.join("Petstore.sln").exists());
+    let order = fs::read_to_string(sdk.join("Petstore/Generated.props")).unwrap();
+    let position = |file: &str| {
+        order
+            .find(&format!("<Compile Include=\"{file}\" />"))
+            .unwrap_or_else(|| panic!("{file} is not compiled: {order}"))
+    };
+    assert!(position("Json.fs") < position("Models/Types.fs"));
+    assert!(position("Models/Types.fs") < position("Api/PetsApi.fs"));
+    assert!(position("Api/PetsApi.fs") < position("PetstoreClient.fs"));
+    for file in order.lines().filter_map(|l| l.split('"').nth(1)) {
+        assert!(sdk.join("Petstore").join(file).exists(), "{file}: {out}");
+    }
+    let models = fs::read_to_string(sdk.join("Petstore/Models/Types.fs")).unwrap();
+    assert!(models.contains("namespace rec Petstore.Models"), "{models}");
+    assert!(models.contains("Tag: string option"), "{models}");
+    assert!(
+        models.contains("| [<WireName(\"available\")>] Available"),
+        "{models}"
+    );
+    let api = fs::read_to_string(sdk.join("Petstore/Api/PetsApi.fs")).unwrap();
+    assert!(
+        api.contains(
+            "member _.Retrieve(petId: string, ?requestOptions: RequestOptions, ?cancellationToken: CancellationToken)"
+        ),
+        "{api}"
+    );
+    assert!(api.contains("ApiRequest.segment (box petId)"), "{api}");
+    assert!(
+        api.contains("|> ApiRequest.options requestOptions"),
+        "{api}"
+    );
+    // The operation tests, which the test project compiles by name.
+    let tests = sdk.join("Petstore.Tests");
+    assert!(tests.join("PerseidMock.fs").exists(), "{out}");
+    let pets = fs::read_to_string(tests.join("PetsOperationsTests.fs")).unwrap();
+    assert!(
+        pets.contains("mock.Client.Pets.Retrieve(\"pet_id\")"),
+        "{pets}"
+    );
+}
+
+#[test]
+fn fsharp_unions_are_discriminated_unions_with_converters() {
+    let dir = project_from("edge-types.yaml", &["fsharp"]);
+    edit_config(dir.path(), |text| {
+        text.replacen("[fsharp]", "[fsharp]\nround_trips = true", 1)
+    });
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let sdk = dir.path().join("fsharp");
+    let models = fs::read_to_string(sdk.join("TypesSdk/Models/Types.fs")).unwrap();
+    for declaration in [
+        "[<JsonConverter(typeof<AdjacentEventConverter>)>]\ntype AdjacentEvent =",
+        "    | Created of Created * AdjacentEventFields",
+        "    | Ping of AdjacentEventFields",
+        "    | Unrecognized of JsonValue",
+        "        match UnionRules.tag root \"kind\" with",
+    ] {
+        assert!(models.contains(declaration), "{declaration}: {models}");
+    }
+    assert!(!models.contains("= JsonValue\n"), "{models}");
+    let tests = sdk.join("TypesSdk.Tests");
+    assert!(tests.join("TypesSdk.Tests.fsproj").exists());
+    assert!(tests.join("round_trips.json").exists());
+    let round_trips = fs::read_to_string(tests.join("RoundTripsTests.fs")).unwrap();
+    assert!(
+        round_trips.contains("\"AdjacentEvent\", typeof<TypesSdk.Models.AdjacentEvent>"),
+        "{round_trips}"
+    );
+}
+
+#[test]
+fn fsharp_resources_come_after_the_resources_they_hold() {
+    let dir = project_from("features.yaml", &["fsharp"]);
+    let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);
+    assert!(ok, "{out}");
+    let order = fs::read_to_string(dir.path().join("fsharp/Features/Generated.props")).unwrap();
+    let nulls = order.find("Api/ContentNullsApi.fs").unwrap();
+    assert!(nulls < order.find("Api/ContentApi.fs").unwrap(), "{order}");
+    let read =
+        |path: &str| fs::read_to_string(dir.path().join("fsharp/Features").join(path)).unwrap();
+    let streaming = read("Api/StreamingApi.fs");
+    for code in [
+        "Task<Result<EventStream<CompletionChunk>, ApiError>> =",
+        "|> ApiRequest.json ({ body with Stream = Some true })",
+        "transport.JsonEvents<CompletionChunk>(request",
+        "Task<Result<EventStream<SseEvent>, ApiError>> =",
+        "type StreamingUploadFileBody =",
+        "        File: Upload\n",
+        "yield Multipart.file \"file\" body.File None",
+        "|> ApiRequest.upload body \"application/octet-stream\"",
+    ] {
+        assert!(streaming.contains(code), "{code}: {streaming}");
+    }
+    assert!(
+        read("Api/ContentApi.fs").contains("Task<Result<BinaryResponse, ApiError>> ="),
+        "binary responses are read as they arrive"
+    );
+    let widgets = fs::read_to_string(dir.path().join("fsharp/Features/Api/WidgetsApi.fs")).unwrap();
+    assert!(widgets.contains("member this.ListAll("), "{widgets}");
+    assert!(
+        widgets.contains("Cursor(Some [ \"next_cursor\" ], None)"),
+        "{widgets}"
+    );
+}
+
+#[test]
 fn csharp_generates_streaming_auth_and_pagination() {
     let dir = project_from("features.yaml", &["csharp"]);
     let (ok, out) = perseid(dir.path(), &["generate", "--no-format"]);

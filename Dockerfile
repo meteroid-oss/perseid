@@ -12,9 +12,9 @@ RUN rustup component add rustfmt \
 
 FROM golang:1.24-bookworm AS go
 
-FROM mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim AS csharpier
+FROM mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim AS dotnet-tools
 COPY --from=build /src/target/release/perseid /usr/local/bin/perseid
-RUN perseid tools install csharp --dir /opt/csharpier && rm /opt/csharpier/oasdiff
+RUN perseid tools install csharp fsharp --dir /opt/dotnet-tools && rm /opt/dotnet-tools/oasdiff
 
 FROM debian:bookworm-slim
 ARG TARGETARCH
@@ -24,11 +24,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /usr/local/
 COPY --from=go /usr/local/go/bin/gofmt /usr/local/bin/gofmt
-# csharpier is a .NET tool: the runtime alone is enough to run it.
+# csharpier and fantomas are .NET tools: the runtime alone is enough to run them.
 COPY --from=mcr.microsoft.com/dotnet/runtime:8.0-bookworm-slim /usr/share/dotnet /usr/share/dotnet
-COPY --from=csharpier /opt/csharpier /opt/csharpier
+COPY --from=dotnet-tools /opt/dotnet-tools /opt/dotnet-tools
 ENV DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-RUN ln -s /opt/csharpier/csharpier /usr/local/bin/csharpier
+RUN ln -s /opt/dotnet-tools/csharpier /usr/local/bin/csharpier \
+    && ln -s /opt/dotnet-tools/fantomas /usr/local/bin/fantomas
 COPY --from=build /src/target/release/perseid /usr/local/bin/perseid
 RUN perseid tools install typescript python java --dir /usr/local/bin
 RUN git config --system --add safe.directory '*'

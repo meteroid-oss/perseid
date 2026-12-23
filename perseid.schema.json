@@ -41,6 +41,14 @@
         "type": "string"
       }
     },
+    "fsharp": {
+      "description": "The F# SDK, a NuGet package.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/FSharp"
+        }
+      ]
+    },
     "go": {
       "description": "The Go SDK, a module.",
       "allOf": [
@@ -331,6 +339,84 @@
       },
       "additionalProperties": false
     },
+    "FSharp": {
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "description": "API base URL this client defaults to, over the top-level one; none for `\"\"`.",
+          "type": "string"
+        },
+        "context": {
+          "description": "Values exposed to templates as `sdk.*`, over the top-level `[context]`.",
+          "default": {},
+          "type": "object",
+          "additionalProperties": true
+        },
+        "exclude": {
+          "description": "Operation ids left out of this SDK only, on top of the top-level `exclude`.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "header_prefix": {
+          "description": "Prefix of this SDK's own headers, over the top-level one.",
+          "type": "string"
+        },
+        "methods": {
+          "description": "Method names by operation id, over the top-level `[methods]`.",
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "package": {
+          "description": "Root namespace and NuGet package: `name` by default.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Output directory, relative to the repository the SDK lives in: the language's name, or the root of a repository of its own.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "`owner/name` of a GitHub repository to generate into, over the top-level `repo`.",
+          "type": "string"
+        },
+        "round_trips": {
+          "description": "Also generates the round trips of every model, over the top-level setting.",
+          "type": "boolean"
+        },
+        "tests": {
+          "description": "`false` leaves out the tests generated with this SDK, over the top-level setting.",
+          "type": "boolean"
+        },
+        "timeout": {
+          "description": "Default request timeout in seconds, over the top-level one.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "untagged_unions": {
+          "description": "How unions decode objects that no rule tells apart, over the top-level setting.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/UntaggedUnions"
+            }
+          ]
+        },
+        "user_agent": {
+          "description": "Prefix of this SDK's `User-Agent` header, over the top-level one.",
+          "type": "string"
+        },
+        "webhooks": {
+          "description": "Installs the Standard Webhooks signature verifier, over the top-level setting.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "Go": {
       "type": "object",
       "properties": {
@@ -527,7 +613,8 @@
         "python",
         "go",
         "java",
-        "csharp"
+        "csharp",
+        "fsharp"
       ]
     },
     "OneOrMany": {

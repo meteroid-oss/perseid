@@ -1,0 +1,49 @@
+{% import "macros.fs.jinja" as m -%}
+{% set _ = set_summary_filename(sdk.client_name ~ "Client.fs") -%}
+{% set top = api.resources | rejectattr("parent") | list -%}
+// this file is @generated
+namespace {{ sdk.package_name }}
+
+open System
+open {{ sdk.package_name }}.Api
+
+/// <summary>
+/// Entry point of the {{ sdk.client_name }} API. Thread-safe: create one and reuse it.
+/// </summary>
+/// <example>
+/// <code>
+/// use client = new {{ sdk.client_name }}Client() // reads {{ sdk.env_prefix }}_API_KEY
+/// </code>
+/// </example>
+type {{ sdk.client_name }}Client(options: {{ sdk.client_name }}ClientOptions) =
+    static let schemes =
+        Map
+            [
+{%- for scheme in api.security_schemes %}
+              {{ m.str(scheme.name) }}, {% if scheme.kind == "api_key" %}ApiKey({{ m.str(scheme.in) }}, {{ m.str(scheme.param) }}){% elif scheme.kind == "basic" %}Basic{% elif scheme.token_url %}OAuth2({{ m.str(scheme.token_url) }}, {{ m.str(scheme.scope or "") }}){% else %}Bearer{% endif %}
+{%- endfor %} ]
+
+    static let security: string list list =
+        [ {% for requirement in api.security %}[ {% for scheme in requirement %}{{ m.str(scheme) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% if not loop.last %}; {% endif %}{% endfor %} ]
+
+    static let defaultBaseUrl: string option = {% if sdk.has_default_base_url %}Some {{ m.str(sdk.default_base_url) }}{% else %}None{% endif %}
+
+    let transport = new ApiTransport(options, schemes, security, defaultBaseUrl)
+{%- for resource in top %}
+    let {{ resource.name | ident("camel", "fsharp") }}Api = {{ m.resource_class(resource.name) }}(transport)
+{%- endfor %}
+
+    /// <summary>A client with the default options: the credentials of the environment.</summary>
+    new() = new {{ sdk.client_name }}Client({{ sdk.client_name }}ClientOptions.Default)
+
+    /// <summary>A client authenticating with <c>token</c>.</summary>
+    new(token: string) =
+        new {{ sdk.client_name }}Client({ {{ sdk.client_name }}ClientOptions.Default with Token = Some token })
+{%- for resource in top %}
+
+    {{ m.doc(resource.description, "The `" ~ resource.name ~ "` operations.") | indent(4) }}
+    member _.{{ resource.path | last | to_upper_camel_case }} = {{ resource.name | ident("camel", "fsharp") }}Api
+{%- endfor %}
+
+    interface IDisposable with
+        member _.Dispose() = (transport :> IDisposable).Dispose()

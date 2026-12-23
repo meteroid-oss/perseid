@@ -1,0 +1,465 @@
+{% import "macros.fs.jinja" as m -%}
+{% set _ = set_summary_filename("Types.fs") -%}
+{#- The names of the models, which a union named after a field must not take. -#}
+{% set taken = namespace(names=[]) -%}
+{% for _, type in api.types | items %}{% set taken.names = taken.names + [type.name | to_upper_camel_case] %}{% endfor -%}
+
+{#- A record of `fields`, with the properties the SDK does not know as `extra` values, if any. -#}
+{% macro record(type_name, fields, description, fallback, deprecated, extra, taken) -%}
+{%- set names = fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "schema `" ~ type_name ~ "`") %}
+{%- set factory = "New" if "Create" in names else "Create" %}
+{%- set extra_name = "AdditionalProperties" if "AdditionalProperties" not in names else "ExtraProperties" %}
+
+{{ m.doc(description, fallback) }}
+{%- if deprecated %}
+[<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+type {{ type_name }} =
+    {
+{%- for field in fields %}
+{%- set doc = m.doc(field.description) %}
+{%- if doc %}
+{{ doc | indent(8, true) }}
+{%- endif %}
+        [<JsonPropertyName({{ m.str(field.name) }})>]
+{%- if field.required and field.nullable %}
+        [<WriteNull>]
+{%- endif %}
+        {{ names[loop.index0] }}: {{ m.field_type(field, type_name, m.union_name(field, type_name, taken)) }}
+{%- endfor %}
+{%- if extra is not none %}
+        /// <summary>The properties the API sent that this SDK version does not know.</summary>
+        [<ExtraProperties>]
+        {{ extra_name }}: Map<string, {{ extra }}>
+{%- endif %}
+    }
+{%- set params = namespace(list=[], fields=[]) %}
+{%- for field in fields %}
+{%- if field.required and not field.nullable %}
+{%- set params.list = params.list + [(names[loop.index0] | ident("camel", "fsharp")) ~ ": " ~ m.typed(field.type, m.union_name(field, type_name, taken))] %}
+{%- set params.fields = params.fields + [names[loop.index0] ~ " = " ~ (names[loop.index0] | ident("camel", "fsharp"))] %}
+{%- elif not field.required and field.nullable and type_name in tri_state_types %}
+{%- set params.fields = params.fields + [names[loop.index0] ~ " = Skippable.Skip"] %}
+{%- else %}
+{%- set params.fields = params.fields + [names[loop.index0] ~ " = None"] %}
+{%- endif %}
+{%- endfor %}
+{%- if extra is not none %}
+{%- set params.fields = params.fields + [extra_name ~ " = Map.empty"] %}
+{%- endif %}
+
+    /// <summary>A <c>{{ type_name }}</c> of the required properties, the others left out.</summary>
+    static member {{ factory }}({{ params.list | join(", ") }}) : {{ type_name }} =
+        { {{ params.fields | join("\n          ") }} }
+{%- endmacro %}
+
+{#- The union `name` of the variants of `ty`, about `about`, and its converter. -#}
+{% macro union(name, ty, about) -%}
+{%- set variants = namespace(list=[], seen=[]) %}
+{%- set objects = ty.union_mode() != "json" %}
+{%- for v in ty.union_variants() %}
+{%- set fs = v.type.to_fsharp() %}
+{#- Two variants of one F# type (`string` and an alias of it) would decode alike: the first stays. #}
+{%- set key = "empty" if v.empty else fs %}
+{%- if key not in variants.seen %}
+{%- set variants.seen = variants.seen + [key] %}
+{%- set kind = "empty" if v.empty
+    else "string" if fs == "string"
+    else "bool" if fs == "bool"
+    else "date_time" if fs == "DateTimeOffset"
+    else "date" if fs == "DateTime"
+    else "guid" if fs == "Guid"
+    else "decimal" if fs == "decimal"
+    else "number" if fs in ["int16", "int", "int64", "uint16", "uint64", "float32", "float"]
+    else "node" if fs == "JsonValue"
+    else "json" %}
+{#- The shape `UnionRules.is` checks: the JSON type, then `[]` for each level of arrays whose items are known. #}
+{%- set first_items = v.items if v.items is defined else none %}
+{%- set sh = namespace(base=v.json_type, depth=0, it=first_items) %}
+{%- for _ in range(6) %}
+{%- if sh.it %}{% set sh.depth = sh.depth + 1 %}{% set sh.base = sh.it.json_type %}{% set sh.it = sh.it.items if sh.it.items is defined else none %}{% endif %}
+{%- endfor %}
+{%- set variants.list = variants.list + [{"name": v.name, "type": fs, "kind": kind, "shape": sh.base ~ ("[]" * sh.depth), "doc": "\"\"" if v.empty else fs}] %}
+{%- endif %}
+{%- endfor %}
+{%- set cases = variants.list | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "union `" ~ name ~ "`") %}
+{%- set raw = "UnrecognizedValue" if "Unrecognized" in cases else "Unrecognized" %}
+{%- set named = namespace(list=[]) %}
+{%- for v in variants.list %}
+{%- set named.list = named.list + [{"name": v.name, "type": v.type, "kind": v.kind, "shape": v.shape, "doc": v.doc, "case": cases[loop.index0] ~ ("Variant" if cases[loop.index0] in ["Tag", "Tags"] else "")}] %}
+{%- endfor %}
+{%- set variants.list = named.list %}
+
+/// <summary>The <c>{{ about | replace("&", "&amp;") | replace("<", "&lt;") }}</c> value, one of its variants.</summary>
+/// <remarks>
+/// <c>{{ raw }}</c> holds any other JSON value, as sent by a newer API version.
+{%- if ty.union_decode() == "try" %}
+/// Some variants share a JSON type: a value is read as the first variant it fits, the more specific ones first.
+{%- endif %}
+{%- if objects %}
+{%- if ty.union_mode() == "rules" %}
+/// An object is the first variant whose conditions it meets.
+{%- else %}
+/// An object is the variant whose required properties are all present and which has the most of its
+/// properties, the first one on ties.
+{%- endif %}
+{%- endif %}
+/// </remarks>
+[<RequireQualifiedAccess>]
+[<JsonConverter(typeof<{{ name }}Converter>)>]
+type {{ name }} =
+{%- for v in variants.list %}
+{%- if v.kind == "empty" %}
+    /// <summary>The empty string, which unsets the value.</summary>
+    | {{ v.case }}
+{%- else %}
+    /// <summary>A <c>{{ v.doc | replace("<", "&lt;") | replace(">", "&gt;") }}</c> value.</summary>
+    | {{ v.case }} of {{ v.type }}
+{%- endif %}
+{%- endfor %}
+    /// <summary>A value of none of the known variants, kept as it is.</summary>
+    | {{ raw }} of JsonValue
+
+/// <summary>Reads and writes a <see cref="T:{{ sdk.package_name }}.Models.{{ name }}"/>.</summary>
+type {{ name }}Converter() =
+    inherit JsonConverter<{{ name }}>()
+
+    override _.Read(reader: byref<Utf8JsonReader>, _typeToConvert: Type, options: JsonSerializerOptions) =
+        use document = JsonDocument.ParseValue(&reader)
+        let root = document.RootElement
+        let mutable result: {{ name }} option = None
+{%- if objects %}
+{%- set candidates = namespace(list=[]) %}
+{%- for o in ty.object_variants() %}
+{%- set v = variants.list | selectattr("name", "equalto", o.name) | first %}
+{%- if v %}{% set candidates.list = candidates.list + [{"v": v, "o": o}] %}{% endif %}
+{%- endfor %}
+{%- if candidates.list %}
+
+        if root.ValueKind = JsonValueKind.Object then
+{%- if ty.union_mode() == "rules" %}
+{%- for c in candidates.list %}
+{%- set conditions = namespace(list=["result.IsNone"]) %}
+{%- for w in c.o.when %}{% set conditions.list = conditions.list + ["UnionRules.has root " ~ m.str(w.property) ~ " " ~ (("(Some " ~ m.str(w.value | tojson) ~ ")") if w.value is defined else "None")] %}{% endfor %}
+            if {{ conditions.list | join(" && ") }} then
+{%- if c.v.kind == "node" %}
+                result <- Some({{ name }}.{{ c.v.case }}(JsonValue(root.Clone())))
+{%- else %}
+                match UnionRules.tryRead<{{ c.v.type }}> root options with
+                | Some value -> result <- Some({{ name }}.{{ c.v.case }} value)
+                | None -> ()
+{%- endif %}
+{%- endfor %}
+{%- else %}
+            for index in
+                UnionRules.rank
+                    root
+                    [|
+{%- for c in candidates.list %}
+                       ([| {{ c.o.required | map("tojson") | join("; ") }} |], [| {{ c.o.properties | map("tojson") | join("; ") }} |])
+{%- endfor %}
+                    |] do
+                if result.IsNone then
+                    match index with
+{%- for c in candidates.list %}
+{%- if c.v.kind == "node" %}
+                    | {{ loop.index0 }} -> result <- Some({{ name }}.{{ c.v.case }}(JsonValue(root.Clone())))
+{%- else %}
+                    | {{ loop.index0 }} ->
+                        match UnionRules.tryRead<{{ c.v.type }}> root options with
+                        | Some value -> result <- Some({{ name }}.{{ c.v.case }} value)
+                        | None -> ()
+{%- endif %}
+{%- endfor %}
+                    | _ -> ()
+{%- endif %}
+{%- endif %}
+{%- endif %}
+{%- set tried = namespace(done=false) %}
+{%- for tv in ty.try_variants() if not (objects and tv.json_type == "object") %}
+{%- set v = variants.list | selectattr("name", "equalto", tv.name) | first %}
+{%- if v and not tried.done %}
+{%- set case = name ~ "." ~ v.case %}
+
+{%- if v.kind == "empty" %}
+        if result.IsNone && root.ValueKind = JsonValueKind.String && root.ValueEquals "" then
+            result <- Some {{ case }}
+{%- elif v.kind == "string" %}
+        if result.IsNone && root.ValueKind = JsonValueKind.String then
+            result <- Some({{ case }}(root.GetString()))
+{%- set tried.done = true %}
+{%- elif v.kind in ["date_time", "guid"] %}
+        if result.IsNone && root.ValueKind = JsonValueKind.String then
+            match root.TryGet{{ "DateTimeOffset" if v.kind == "date_time" else "Guid" }}() with
+            | true, value -> result <- Some({{ case }} value)
+            | _ -> ()
+{%- elif v.kind == "date" %}
+        if result.IsNone && root.ValueKind = JsonValueKind.String then
+            match DateTime.TryParseExact(root.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None) with
+            | true, value -> result <- Some({{ case }} value)
+            | _ -> ()
+{%- elif v.kind == "decimal" %}
+        if result.IsNone && root.ValueKind = JsonValueKind.String then
+            match Decimal.TryParse(root.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture) with
+            | true, value -> result <- Some({{ case }} value)
+            | _ -> ()
+{%- elif v.kind == "bool" %}
+        if result.IsNone && (root.ValueKind = JsonValueKind.True || root.ValueKind = JsonValueKind.False) then
+            result <- Some({{ case }}(root.GetBoolean()))
+{%- elif v.kind == "number" %}
+{%- set getter = {"int16": "Int16", "int": "Int32", "int64": "Int64", "uint16": "UInt16", "uint64": "UInt64", "float32": "Single", "float": "Double"}[v.type] %}
+        if result.IsNone && root.ValueKind = JsonValueKind.Number then
+            match root.TryGet{{ getter }}() with
+            | true, value -> result <- Some({{ case }} value)
+            | _ -> ()
+{%- elif v.kind == "node" %}
+        if result.IsNone && root.ValueKind = JsonValueKind.Object then
+            result <- Some({{ case }}(JsonValue(root.Clone())))
+{%- else %}
+        if result.IsNone && UnionRules.is root {{ m.str(v.shape) }} then
+            match UnionRules.tryRead<{{ v.type }}> root options with
+            | Some value -> result <- Some({{ case }} value)
+            | None -> ()
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+
+        match result with
+        | Some value -> value
+        | None -> {{ name }}.{{ raw }}(JsonValue(root.Clone()))
+
+    override _.Write(writer: Utf8JsonWriter, value: {{ name }}, options: JsonSerializerOptions) =
+        match value with
+{%- for v in variants.list %}
+{%- set case = name ~ "." ~ v.case %}
+{%- if v.kind == "empty" %}
+        | {{ case }} -> writer.WriteStringValue ""
+{%- elif v.kind in ["string", "date_time", "guid"] %}
+        | {{ case }} value -> writer.WriteStringValue value
+{%- elif v.kind == "date" %}
+        | {{ case }} value -> writer.WriteStringValue(value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+{%- elif v.kind == "decimal" %}
+        | {{ case }} value -> writer.WriteStringValue(value.ToString(CultureInfo.InvariantCulture))
+{%- elif v.kind == "bool" %}
+        | {{ case }} value -> writer.WriteBooleanValue value
+{%- elif v.kind == "number" %}
+        | {{ case }} value -> writer.WriteNumberValue({{ {"int16": "int value", "uint16": "uint32 value"}[v.type] | default("value") }})
+{%- elif v.kind == "node" %}
+        | {{ case }} value -> value.Element.WriteTo writer
+{%- else %}
+        | {{ case }} value -> JsonSerializer.Serialize<{{ v.type }}>(writer, value, options)
+{%- endif %}
+{%- endfor %}
+        | {{ name }}.{{ raw }} value -> value.Element.WriteTo writer
+{%- endmacro %}
+
+{#- The union of the variants of the tagged object `type`, and its converter. -#}
+{% macro tagged(type, tags, types, taken) -%}
+{%- set type_name = type.name | to_upper_camel_case %}
+{%- set adjacent = type.repr == "adjacently_tagged" %}
+{%- if type.repr != "internally_tagged" and not adjacent %}
+{{- panic("fsharp codegen: unsupported struct enum representation `" ~ type.repr ~ "` for type `" ~ type.name ~ "`") }}
+{%- endif %}
+{%- set cases = type.variants | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
+{%- set raw = "UnrecognizedValue" if "Unrecognized" in cases else "Unrecognized" %}
+{#- The properties beside the tag and content of an adjacently tagged object, held by each variant. #}
+{%- set fields_record = (type_name ~ "Fields") ~ ("Record" if (type_name ~ "Fields") in taken else "") %}
+{%- set shared = fields_record if adjacent and type.fields else "" %}
+{%- set vs = namespace(list=[]) %}
+{%- for variant in type.variants %}
+{%- set case = cases[loop.index0] ~ ("Variant" if cases[loop.index0] in ["Tag", "Tags"] else "") %}
+{%- set payload = (variant.schema_ref | to_upper_camel_case) if variant.type == "ref" and variant.schema_ref is defined
+    else (type_name ~ case ~ "Data") if variant.type == "struct" and variant.fields | default([]) | length > 0
+    else "" %}
+{#- A variant's own model keeps the tag when it declares it, else it is left out. #}
+{%- set target = types[variant.schema_ref] if variant.type == "ref" and variant.schema_ref is defined and variant.schema_ref in types else none %}
+{%- set own = target.fields | default([]) if target else variant.fields | default([]) %}
+{%- set vs.list = vs.list + [{"name": variant.name, "case": case, "payload": payload, "wire": tags[variant.name] if variant.name in tags else variant.name, "declared": variant.name in tags, "keeps_tag": type.discriminator_field in (own | map(attribute="name") | list), "required": own | selectattr("required") | map(attribute="name") | list, "properties": own | map(attribute="name") | list}] %}
+{%- endfor %}
+{%- set of = " * " ~ shared if shared else "" %}
+{%- for variant in type.variants if variant.type == "struct" and variant.fields | default([]) | length > 0 %}
+{{ record(type_name ~ vs.list[loop.index0].case ~ "Data", variant.fields, "", "The data of the `" ~ variant.name ~ "` variant of `" ~ type.name ~ "`.", false, "JsonValue", taken) }}
+{%- endfor %}
+{%- if shared %}
+{{ record(shared, type.fields, "", "The properties of `" ~ type.name ~ "` beside its tag and content.", false, "JsonValue", taken) }}
+{%- endif %}
+
+{{ m.doc(type.description, "The `" ~ type.name ~ "` object, one of its variants by its `" ~ type.discriminator_field ~ "`.") }}
+{%- if type.deprecated %}
+[<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+[<RequireQualifiedAccess>]
+[<JsonConverter(typeof<{{ type_name }}Converter>)>]
+type {{ type_name }} =
+{%- for v in vs.list %}
+    /// <summary>The <c>{{ v.wire }}</c> variant.</summary>
+    | {{ v.case }}{% if v.payload %} of {{ v.payload }}{{ of }}{% elif shared %} of {{ shared }}{% endif %}
+{%- endfor %}
+    /// <summary>A variant this SDK version does not know, the whole object as it is.</summary>
+    | {{ raw }} of JsonValue
+
+/// <summary>Reads and writes a <see cref="T:{{ sdk.package_name }}.Models.{{ type_name }}"/>.</summary>
+type {{ type_name }}Converter() =
+    inherit JsonConverter<{{ type_name }}>()
+
+    override _.Read(reader: byref<Utf8JsonReader>, _typeToConvert: Type, options: JsonSerializerOptions) =
+        use document = JsonDocument.ParseValue(&reader)
+        let root = document.RootElement
+{%- if shared %}
+        let fields () =
+            (UnionRules.without root [ {{ m.str(type.discriminator_field) }}; {{ m.str(type.content_field) }} ]).Deserialize<{{ shared }}>(options)
+{%- endif %}
+
+        match UnionRules.tag root {{ m.str(type.discriminator_field) }} with
+{%- macro decode(v) -%}
+{%- if adjacent %}{% set source = "(UnionRules.property root " ~ m.str(type.content_field) ~ ")" %}
+{%- elif v.keeps_tag %}{% set source = "root" %}
+{%- else %}{% set source = "(UnionRules.without root [ " ~ m.str(type.discriminator_field) ~ " ])" %}{% endif -%}
+{%- set args = [] -%}
+{%- if v.payload %}{% set args = args + [source ~ ".Deserialize<" ~ v.payload ~ ">(options)"] %}{% endif -%}
+{%- if shared %}{% set args = args + ["fields ()"] %}{% endif -%}
+{{ type_name }}.{{ v.case }}{% if args %}({{ args | join(", ") }}){% endif %}
+{%- endmacro %}
+{%- for wire in vs.list | map(attribute="wire") | unique %}
+{%- set sharing = namespace(list=[]) %}
+{%- for v in vs.list if v.wire == wire %}
+{%- if v.payload and not v.declared %}{% set sharing.list = [v] + sharing.list %}{% else %}{% set sharing.list = sharing.list + [v] %}{% endif %}
+{%- endfor %}
+{%- set with_data = sharing.list | selectattr("payload") | list %}
+{%- if with_data | length > 1 %}
+{#- The variant the tag names, else one declaring it too, that knows the most of the object. #}
+        | {{ m.str(wire) }} ->
+            match
+                UnionRules.rank
+                    root
+                    [|
+{%- for v in with_data %}
+                       ([| {{ v.required | map("tojson") | join("; ") }} |], [| {{ v.properties | map("tojson") | join("; ") }} |])
+{%- endfor %}
+                    |]
+                |> Array.tryHead
+            with
+{%- for v in with_data[1:] %}
+            | Some {{ loop.index }} -> {{ decode(v) }}
+{%- endfor %}
+            | _ -> {{ decode(with_data[0]) }}
+{%- else %}
+        | {{ m.str(wire) }} -> {{ decode((with_data + sharing.list) | first) }}
+{%- endif %}
+{%- endfor %}
+        | _ -> {{ type_name }}.{{ raw }}(JsonValue(root.Clone()))
+
+    override _.Write(writer: Utf8JsonWriter, value: {{ type_name }}, options: JsonSerializerOptions) =
+        match value with
+{%- for v in vs.list %}
+{%- set bind = (["data"] if v.payload else []) + (["fields"] if shared else []) %}
+        | {{ type_name }}.{{ v.case }}{% if bind %}({{ bind | join(", ") }}){% endif %} ->
+{%- if adjacent %}
+            UnionRules.writeAdjacent writer {{ m.str(type.discriminator_field) }} {{ m.str(v.wire) }} {{ m.str(type.content_field) }} {{ "(box data)" if v.payload else "null" }} {{ "(box fields)" if shared else "null" }} options
+{%- else %}
+            UnionRules.writeTagged writer {{ m.str(type.discriminator_field) }} {{ m.str(v.wire) }} {{ "(box data)" if v.payload else "null" }} options
+{%- endif %}
+{%- endfor %}
+        | {{ type_name }}.{{ raw }} value -> value.Element.WriteTo writer
+{%- endmacro -%}
+
+// this file is @generated
+namespace rec {{ sdk.package_name }}.Models
+
+#nowarn "44" // models may use deprecated models
+
+open System
+open System.Globalization
+open System.Text.Json
+open System.Text.Json.Serialization
+open {{ sdk.package_name }}
+{#- The unions, named after the fields and bodies that hold them. #}
+{%- set unions = namespace(list=[], names=[]) %}
+{%- set holders = namespace(list=[]) %}
+{%- for _, type in api.types | items %}
+{%- set type_name = type.name | to_upper_camel_case %}
+{%- if type.kind == "struct" %}
+{%- set holders.list = holders.list + [{"owner": type_name, "fields": type.fields}] %}
+{%- elif type.kind == "struct_enum" %}
+{%- if type.repr == "adjacently_tagged" and type.fields %}
+{%- set holders.list = holders.list + [{"owner": (type_name ~ "Fields") ~ ("Record" if (type_name ~ "Fields") in taken.names else ""), "fields": type.fields}] %}
+{%- endif %}
+{%- set cases = type.variants | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
+{%- for variant in type.variants if variant.type == "struct" and variant.fields | default([]) | length > 0 %}
+{%- set holders.list = holders.list + [{"owner": type_name ~ cases[loop.index0] ~ ("Variant" if cases[loop.index0] in ["Tag", "Tags"] else "") ~ "Data", "fields": variant.fields}] %}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+{%- for holder in holders.list %}
+{%- for field in holder.fields %}
+{%- set name = m.union_name(field, holder.owner, taken.names) %}
+{%- if name and name not in unions.names %}
+{%- set t = namespace(ty=field.type) %}
+{%- for _ in range(8) %}
+{%- if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif %}
+{%- endfor %}
+{%- set unions.names = unions.names + [name] %}
+{%- set unions.list = unions.list + [{"name": name, "ty": t.ty, "about": field.name}] %}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- for resource in api.resources %}
+{%- for op in resource.operations %}
+{%- for union, ty in [(op.request_body_union | default(""), op.request_body_json_type | default(none)), (op.response_body_union | default(""), op.response_body_json_type | default(none)), (m.event_union(op), op.event_json_type | default(none))] %}
+{%- set name = union | to_upper_camel_case %}
+{%- if union and ty is not none and name not in unions.names %}
+{%- set t = namespace(ty=ty) %}
+{%- for _ in range(8) %}
+{%- if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif %}
+{%- endfor %}
+{%- if t.ty.is_union() %}
+{%- set unions.names = unions.names + [name] %}
+{%- set unions.list = unions.list + [{"name": name, "ty": t.ty, "about": union}] %}
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- endfor %}
+{% for _, type in api.types | items %}
+{%- set type_name = type.name | to_upper_camel_case %}
+{%- if type.kind == "struct" %}
+{{ record(type_name, type.fields, type.description, "The `" ~ type.name ~ "` object.", type.deprecated, type.additional_properties.value_type().to_fsharp() if type.additional_properties is defined else "JsonValue", taken.names) }}
+{%- elif type.kind == "string_enum" %}
+{%- set cases = type["values"] | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
+{%- set other = "UnknownValue" if "Other" in cases else "Other" %}
+
+{{ m.doc(type.description, "The values of `" ~ type.name ~ "`.") }}
+{%- if type.deprecated %}
+[<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+[<RequireQualifiedAccess>]
+type {{ type_name }} =
+{%- for value in type["values"] %}
+{%- set doc = m.doc(type.value_descriptions[value] if type.value_descriptions is defined and value in type.value_descriptions else "") %}
+{%- if doc %}
+{{ doc | indent(4, true) }}
+{%- endif %}
+    | [<WireName({{ m.str(value) }})>] {{ cases[loop.index0] }}
+{%- endfor %}
+    /// <summary>A value this SDK version does not know, as a newer API may send.</summary>
+    | {{ other }} of string
+{%- elif type.kind == "integer_enum" %}
+{%- set variant_names = namespace(list=[]) %}
+{%- for variant in type.variants %}{% set variant_names.list = variant_names.list + [variant[0]] %}{% endfor %}
+{%- set cases = variant_names.list | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
+
+{{ m.doc(type.description, "The values of `" ~ type.name ~ "`.") }}
+{%- if type.deprecated %}
+[<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+type {{ type_name }} =
+{%- for variant in type.variants %}
+    | {{ cases[loop.index0] }} = {{ variant[1] }}L
+{%- endfor %}
+{%- elif type.kind == "struct_enum" %}
+{{ tagged(type, declared_tags[type.name] | default({}), api.types, taken.names) }}
+{%- endif %}
+{%- endfor %}
+{%- for u in unions.list %}
+{{ union(u.name, u.ty, u.about) }}
+{%- endfor %}

@@ -30,7 +30,7 @@ pub struct Init {
     pub from: Option<String>,
 }
 
-const FLAGS: &str = "--sdks <rust,typescript,python,go,java,csharp> (required), --repo <owner/name-{lang}|owner/name>, --spec <path|url>, --name <Name>, --base-url <url>, --license <SPDX>, or --from <stainless.yml>";
+const FLAGS: &str = "--sdks <rust,typescript,python,go,java,csharp,fsharp> (required), --repo <owner/name-{lang}|owner/name>, --spec <path|url>, --name <Name>, --base-url <url>, --license <SPDX>, or --from <stainless.yml>";
 
 /// The licenses `init` offers, all of which `perseid generate` writes the LICENSE of.
 const LICENSES: [&str; 6] = [
@@ -73,7 +73,7 @@ pub fn run(init: Init, root: &Path) -> Result<()> {
     let interactive = std::io::stdin().is_terminal() && imported.is_none();
     match &imported {
         Some(stainless) if init.sdks.is_empty() && stainless.sdks.is_empty() => bail!(
-            "{} has no target perseid generates (typescript, python, go, java, csharp): pass --sdks",
+            "{} has no target perseid generates (typescript, python, go, java, csharp, fsharp): pass --sdks",
             init.from.as_deref().unwrap_or_default()
         ),
         None if !interactive && init.sdks.is_empty() => {
@@ -498,6 +498,7 @@ fn ask_sdks() -> Result<Vec<String>> {
             "python" => ("Python", "PyPI"),
             "go" => ("Go", "Go modules"),
             "java" => ("Java", "Maven Central"),
+            "fsharp" => ("F#", "NuGet"),
             _ => ("C#", "NuGet"),
         })
         .collect();

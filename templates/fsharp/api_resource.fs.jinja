@@ -1,0 +1,225 @@
+{% import "macros.fs.jinja" as m -%}
+{% set class_name = m.resource_class(resource.name) -%}
+{% set _ = set_summary_filename(class_name ~ ".fs") -%}
+// this file is @generated
+namespace {{ sdk.package_name }}.Api
+
+#nowarn "44" // operations may use deprecated models
+
+open System
+open System.Collections.Generic
+open System.Text.Json
+open System.Threading
+open System.Threading.Tasks
+open {{ sdk.package_name }}
+open {{ sdk.package_name }}.Models
+{%- for op in resource.operations if op.request_body_kind == "multipart" %}
+{%- set record = m.multipart_class(resource, op) %}
+{%- set names = op.multipart_fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "multipart body of `" ~ op.name ~ "`") %}
+
+/// <summary>The <c>multipart/form-data</c> fields of <c>{{ m.resource_class(resource.name) }}.{{ op.name | to_upper_camel_case }}</c>.</summary>
+type {{ record }} =
+    {
+{%- for field in op.multipart_fields %}
+{%- set doc = m.doc(field.description, "The `" ~ field.name ~ "` " ~ ("file" if field.is_file else "field") ~ ".") %}
+{{ doc | indent(8, true) }}
+{%- if field.is_file %}
+{%- set ty = "Upload list" if field.is_file_list else "Upload" %}
+        {{ names[loop.index0] }}: {{ ty }}{% if field.nullable or not field.required %} option{% endif %}
+{%- else %}
+        {{ names[loop.index0] }}: {{ m.field_type(field, record) }}
+{%- endif %}
+{%- endfor %}
+    }
+{%- endfor %}
+
+{{ m.doc(resource.description, "The `" ~ (resource.path | join(".")) ~ "` operations.") }}
+type {{ class_name }} internal (transport: ApiTransport) =
+{%- for child in resource.children %}
+    let {{ child.accessor | ident("camel", "fsharp") }}Api = {{ m.resource_class(child.name) }}(transport)
+{%- endfor %}
+
+    /// <summary>What sends the requests of the resource.</summary>
+    member internal _.Transport = transport
+{%- for child in resource.children %}
+
+    /// <summary>The <c>{{ child.accessor }}</c> operations.</summary>
+    member _.{{ child.accessor | to_upper_camel_case }} = {{ child.accessor | ident("camel", "fsharp") }}Api
+{%- endfor %}
+{%- for op in resource.operations %}
+{%- set method = op.name | to_upper_camel_case %}
+{#- Parameters: path, then the body, then required query, header and cookie parameters, then the
+    optional ones. Each is `(name, F# identifier, type, kind, required, extra)`. -#}
+{%- set ps = namespace(required=[], optional=[], taken=[]) %}
+{%- set styles = op.path_styles | default({}) %}
+{%- for p in op.path_params %}
+{%- set id = m.param(p) %}
+{%- set ty = styles[p].type.to_fsharp() if p in styles and styles[p].type is defined else "string" %}
+{%- set ps.required = ps.required + [{"name": p, "id": id, "type": ty, "kind": "path"}] %}
+{%- set ps.taken = ps.taken + [id] %}
+{%- endfor %}
+{%- set body_type = m.body_type(op, resource) %}
+{%- set body_id = "body" if "body" not in ps.taken else "requestBody" %}
+{%- if body_type %}
+{%- set entry = {"name": "body", "id": body_id, "type": body_type, "kind": "body"} %}
+{%- if op.request_body_optional | default(false) %}{% set ps.optional = ps.optional + [entry] %}{% else %}{% set ps.required = ps.required + [entry] %}{% endif %}
+{%- set ps.taken = ps.taken + [body_id] %}
+{%- endif %}
+{%- for p in op.query_params %}
+{%- set id = m.param(p.ident) %}
+{%- set id = id ~ "Query" if id in ps.taken else id %}
+{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "query", "explode": p.explode, "doc": p.description | default("")} %}
+{%- if p.required %}{% set ps.required = ps.required + [entry] %}{% else %}{% set ps.optional = ps.optional + [entry] %}{% endif %}
+{%- set ps.taken = ps.taken + [id] %}
+{%- endfor %}
+{%- for p in op.header_params %}
+{%- set id = m.param(p.ident) %}
+{%- set id = id ~ "Header" if id in ps.taken else id %}
+{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "cookie" if p.cookie else "header", "doc": p.description | default("")} %}
+{%- if p.required %}{% set ps.required = ps.required + [entry] %}{% else %}{% set ps.optional = ps.optional + [entry] %}{% endif %}
+{%- set ps.taken = ps.taken + [id] %}
+{%- endfor %}
+{%- set response = m.response_type(op) %}
+{%- set value = m.value_type(op) %}
+{%- set event = m.event_type(op) %}
+{%- if op.response_is_event_stream %}{% set send = ("JsonEvents<" ~ event ~ ">") if event else "Events" %}
+{%- elif op.response_is_binary | default(false) %}{% set send = "Binary" %}
+{%- elif op.response_is_text | default(false) %}{% set send = "Text" %}
+{%- elif response and op.response_may_be_empty | default(false) and op.pagination is not defined %}{% set send = "OptionalJson<" ~ response ~ ">" %}
+{%- elif response %}{% set send = "Json<" ~ response ~ ">" %}
+{%- else %}{% set send = "Unit" %}
+{%- endif %}
+{%- set signature = namespace(list=[]) %}
+{%- for p in ps.required %}{% set signature.list = signature.list + [p.id ~ ": " ~ p.type] %}{% endfor %}
+{%- for p in ps.optional %}{% set signature.list = signature.list + ["?" ~ p.id ~ ": " ~ p.type] %}{% endfor %}
+{%- set signature.list = signature.list + ["?requestOptions: RequestOptions", "?cancellationToken: CancellationToken"] %}
+{%- set path = namespace(text=m.str(op.path)) %}
+{%- for p in ps.required if p.kind == "path" %}
+{%- set path.text = path.text | replace("{" ~ p.name ~ "}", "\" + ApiRequest.segment (box " ~ p.id ~ ") + \"") %}
+{%- endfor %}
+
+{{ m.doc(op.description, "`" ~ op.method | upper ~ " " ~ op.path ~ "`") | indent(4, true) }}
+{%- if op.deprecated %}
+    [<Obsolete("Deprecated by the API.")>]
+{%- endif %}
+    member _.{{ method }}({{ signature.list | join(", ") }}) : Task<Result<{{ value }}, ApiError>> =
+        ApiRequest.create {{ m.str((resource.path | join(".")) ~ "." ~ op.name) }} {{ m.str(op.method) }} ({{ path.text | replace(" + \"\")", ")") }})
+{%- for p in ps.required + ps.optional if p.kind in ["query", "header", "cookie"] %}
+{%- set value_expr = "(Some " ~ p.id ~ ")" if p in ps.required else p.id %}
+{%- if p.kind == "query" %}
+        |> ApiRequest.query {{ m.str(p.name) }} {{ value_expr }} {{ "true" if p.explode else "false" }}
+{%- else %}
+        |> ApiRequest.{{ p.kind }} {{ m.str(p.name) }} {{ value_expr }}
+{%- endif %}
+{%- endfor %}
+{%- if body_type %}
+{%- set optional = op.request_body_optional | default(false) %}
+{%- set source = "b" if optional else body_id %}
+{#- What the `_stream` twin sets to ask for events: a property of the body, or a multipart part. #}
+{%- set body_expr = namespace(text=source) %}
+{%- if op.stream_property is defined and op.request_body_schema_name is defined and not op.request_body_is_list and op.request_body_schema_name in types %}
+{%- set schema = types[op.request_body_schema_name] %}
+{%- set field_names = schema.fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "schema `" ~ schema.name ~ "`") %}
+{%- for field in schema.fields %}
+{%- if field.name == op.stream_property %}
+{%- set flag = "true" if field.required and not field.nullable else ("Skippable.Include(Some true)" if field.nullable and not field.required and (schema.name | to_upper_camel_case) in tri_state_types else "Some true") %}
+{%- set body_expr.text = "{ " ~ source ~ " with " ~ field_names[loop.index0] ~ " = " ~ flag ~ " }" %}
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+{%- set lines = namespace(list=[]) %}
+{%- if op.request_body_kind == "multipart" %}
+{%- set names = op.multipart_fields | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "multipart body of `" ~ op.name ~ "`") %}
+{%- set parts = namespace(list=[]) %}
+{%- for field in op.multipart_fields %}
+{%- set member = source ~ "." ~ names[loop.index0] %}
+{%- set part_type = ("(Some " ~ m.str(field.content_type) ~ ")") if field.content_type is defined else "None" %}
+{%- set may_be_absent = field.nullable or not field.required %}
+{%- set item = "value" if may_be_absent else member %}
+{%- if field.is_file and field.is_file_list %}
+{%- set add = ["for upload in " ~ item ~ " do", "    yield Multipart.file " ~ m.str(field.name) ~ " upload " ~ part_type] %}
+{%- elif field.is_file %}
+{%- set add = ["yield Multipart.file " ~ m.str(field.name) ~ " " ~ item ~ " " ~ part_type] %}
+{%- else %}
+{%- set add = ["yield! Multipart.field " ~ m.str(field.name) ~ " (box " ~ item ~ ") " ~ part_type] %}
+{%- endif %}
+{%- if may_be_absent %}
+{%- set parts.list = parts.list + ["match " ~ member ~ " with", "| Some value ->"] %}
+{%- for line in add %}{% set parts.list = parts.list + ["    " ~ line] %}{% endfor %}
+{%- set parts.list = parts.list + ["| None -> ()"] %}
+{%- else %}
+{%- set parts.list = parts.list + add %}
+{%- endif %}
+{%- endfor %}
+{%- if op.stream_part is defined and op.response_is_event_stream %}
+{%- set parts.list = parts.list + ["yield! Multipart.field " ~ m.str(op.stream_part) ~ " (box true) None"] %}
+{%- endif %}
+{%- set lines.list = ["ApiRequest.multipart"] %}
+{%- for line in parts.list %}{% set lines.list = lines.list + [("    [ " if loop.first else "      ") ~ line] %}{% endfor %}
+{%- set lines.list = lines.list[:-1] + [lines.list[-1] ~ " ]"] if parts.list else ["ApiRequest.multipart []"] %}
+{%- elif op.request_body_kind == "binary" %}
+{%- set lines.list = ["ApiRequest.upload " ~ source ~ " " ~ m.str(op.request_body_content_type | default("application/octet-stream"))] %}
+{%- elif op.request_body_is_form | default(false) %}
+{%- set lines.list = ["ApiRequest.form " ~ body_expr.text] %}
+{%- else %}
+{%- set lines.list = ["ApiRequest.json " ~ (("(" ~ body_expr.text ~ ")") if body_expr.text != source else source)] %}
+{%- endif %}
+{%- if optional %}
+        |> fun r ->
+            match {{ body_id }} with
+            | Some b ->
+                r
+{%- for line in lines.list %}
+                {% if loop.first %}|> {% else %}   {% endif %}{{ line }}
+{%- endfor %}
+{%- if body_expr.text != source and op.request_body_kind != "multipart" and not (op.request_body_is_form | default(false)) %}
+            | None -> r |> ApiRequest.jsonText {{ m.str("{" ~ (op.stream_property | tojson) ~ ":true}") }}
+{%- else %}
+            | None -> r
+{%- endif %}
+{%- else %}
+{%- for line in lines.list %}
+        {% if loop.first %}|> {% else %}   {% endif %}{{ line }}
+{%- endfor %}
+{%- endif %}
+{%- endif %}
+{%- if op.security is defined %}
+        |> ApiRequest.security [ {% for requirement in op.security %}[ {% for scheme in requirement %}{{ m.str(scheme) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% if not loop.last %}; {% endif %}{% endfor %} ]
+{%- endif %}
+        |> ApiRequest.options requestOptions
+        |> fun request -> transport.{{ send }}(request, ?cancellationToken = cancellationToken)
+{%- if op.pagination is defined %}
+{%- set pg = op.pagination %}
+{%- set page_param = (ps.required + ps.optional) | selectattr("kind", "equalto", "query") | selectattr("name", "equalto", pg.param) | first %}
+{%- if page_param and pg.item_schema in types and response %}
+{%- set item = pg.item_schema | to_upper_camel_case %}
+{%- set others = namespace(list=[]) %}
+{%- set read = "n.Deserialize<" ~ page_param.type ~ "> Json.options" %}
+{%- for p in ps.required %}
+{%- set others.list = others.list + [("(match next with Some n -> " ~ read ~ " | None -> " ~ p.id ~ ")") if p.id == page_param.id else p.id] %}
+{%- endfor %}
+{%- for p in ps.optional %}
+{%- set others.list = others.list + ["?" ~ p.id ~ " = " ~ (("(match next with Some n -> Some(" ~ read ~ ") | None -> " ~ p.id ~ ")") if p.id == page_param.id else p.id)] %}
+{%- endfor %}
+{%- set others.list = others.list + ["?requestOptions = requestOptions", "?cancellationToken = cancellationToken"] %}
+
+    /// <summary>Every item of <c>{{ method }}</c>, fetching the pages as the sequence is read; an error ends it.</summary>
+    member this.{{ method }}All({{ signature.list | join(", ") }}) : IAsyncEnumerable<Result<{{ item }}, ApiError>> =
+        Paging.items<{{ response }}, {{ item }}>
+            { Style =
+{%- if pg.style == "cursor" %}
+                Cursor({% if pg.next_cursor is defined %}Some [ {% for s in pg.next_cursor %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% else %}None{% endif %}, {% if pg.item_cursor is defined %}Some {{ m.str(pg.item_cursor) }}{% else %}None{% endif %})
+{%- elif pg.style == "page" %}
+                Number {{ pg.first_page }}L
+{%- else %}
+                Offset
+{%- endif %}
+              Items = [ {% for s in pg["items"] %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]
+{%- for key, field in [("has_more", "HasMore"), ("total_pages", "TotalPages"), ("total", "Total")] %}
+              {{ field }} = {% if pg[key] is defined %}Some [ {% for s in pg[key] %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% else %}None{% endif %}
+{%- endfor %} }
+            (fun next -> this.{{ method }}({{ others.list | join(", ") }}))
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+

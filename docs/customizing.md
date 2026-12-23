@@ -312,6 +312,7 @@ new Webhook("whsec_...").verify(rawBody, request.headers); // throws WebhookVeri
 | Rust | `Webhook::new(secret)?.verify(&body, &headers)` |
 | Java | `new Webhook(secret).verify(body, headers)` |
 | C# | `new Webhook(secret).Verify(body, name => Request.Headers[name])` |
+| F# | `Webhook(secret).Verify(body, headers)`, a `Result<unit, WebhookError>` |
 
 - Payload models come from `webhooks` and `x-webhooks` in the spec, which may be all it holds.
 - In Rust, the verifier is always generated, behind the `webhooks` cargo feature, so

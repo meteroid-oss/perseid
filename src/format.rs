@@ -22,6 +22,7 @@ pub const BIOME: &str = biome!();
 pub const RUFF: &str = ruff!();
 pub const GOOGLE_JAVA_FORMAT: &str = "1.25.2";
 pub const CSHARPIER: &str = "1.3.0";
+pub const FANTOMAS: &str = "7.0.3";
 pub const OASDIFF: &str = "1.32.1";
 
 /// Formatter passes per language: candidate commands (first found wins), then arguments.
@@ -53,6 +54,7 @@ fn passes(language: &str) -> (&'static str, &'static [Pass]) {
                 ],
             )],
         ),
+        "fsharp" => ("fs", &[(&[&["fantomas"]], &[])]),
         "python" => (
             "py",
             &[
@@ -176,7 +178,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let text = "| `a  b` |   x |\n";
         std::fs::write(dir.path().join("api.md"), text).unwrap();
-        for language in ["rust", "typescript", "python", "go", "java", "csharp"] {
+        for language in [
+            "rust",
+            "typescript",
+            "python",
+            "go",
+            "java",
+            "csharp",
+            "fsharp",
+        ] {
             format(language, dir.path(), &[PathBuf::from("api.md")]).unwrap();
         }
         assert_eq!(

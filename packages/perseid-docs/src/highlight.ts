@@ -16,6 +16,7 @@ export async function shikiHighlighter(): Promise<Highlighter> {
       import("shiki/dist/langs/go.mjs"),
       import("shiki/dist/langs/java.mjs"),
       import("shiki/dist/langs/csharp.mjs"),
+      import("shiki/dist/langs/fsharp.mjs"),
       import("shiki/dist/langs/rust.mjs"),
       import("shiki/dist/langs/shellscript.mjs"),
       import("shiki/dist/langs/json.mjs"),

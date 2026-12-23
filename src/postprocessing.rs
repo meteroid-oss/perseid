@@ -11,6 +11,7 @@ pub enum CodegenLanguage {
     Go,
     Kotlin,
     CSharp,
+    FSharp,
     Java,
     TypeScript,
     Ruby,
@@ -27,6 +28,7 @@ impl CodegenLanguage {
             CodegenLanguage::Go => "go",
             CodegenLanguage::Kotlin => "kt",
             CodegenLanguage::CSharp => "cs",
+            CodegenLanguage::FSharp => "fs",
             CodegenLanguage::Java => "java",
             CodegenLanguage::TypeScript => "ts",
             CodegenLanguage::Ruby => "rb",
@@ -67,6 +69,7 @@ impl<'a> Postprocessor<'a> {
             "go" => CodegenLanguage::Go,
             "kt" => CodegenLanguage::Kotlin,
             "cs" => CodegenLanguage::CSharp,
+            "fs" => CodegenLanguage::FSharp,
             "java" => CodegenLanguage::Java,
             "ts" => CodegenLanguage::TypeScript,
             "rb" => CodegenLanguage::Ruby,
@@ -96,6 +99,7 @@ impl<'a> Postprocessor<'a> {
             | CodegenLanguage::Go
             | CodegenLanguage::Kotlin
             | CodegenLanguage::CSharp
+            | CodegenLanguage::FSharp
             | CodegenLanguage::TypeScript => {
                 let commands = self.postprocessor_lang.postprocessing_commands();
                 for (command, args) in commands {
@@ -145,6 +149,8 @@ impl CodegenLanguage {
                     "--no-msbuild-check",
                 ],
             )],
+            // https://github.com/fsprojects/fantomas
+            Self::FSharp => &[("fantomas", &[])],
             // https://github.com/google/google-java-format
             Self::Java => &[("google-java-format", &["-i", "-a"])],
             // https://github.com/biomejs/biome

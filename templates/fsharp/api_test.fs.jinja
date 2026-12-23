@@ -1,0 +1,47 @@
+{% import "docs.jinja" as docs -%}
+{% set test_module = (resource.name | to_upper_camel_case) ~ "OperationsTests" -%}
+{% set _ = set_summary_filename(test_module ~ ".fs") -%}
+// this file is @generated
+/// Each operation of `{{ resource.name }}` the tests can call, answered with a sample of its response.
+module {{ sdk.package_name }}.Tests.{{ test_module }}
+
+#nowarn "44" // the API may deprecate operations
+
+open System
+open FSharp.Control
+open Xunit
+open {{ sdk.package_name }}
+
+let private ok (result: Result<'T, ApiError>) =
+    match result with
+    | Ok value -> value
+    | Error error -> failwith $"expected a value, got %A{error}"
+{%- for case in cases %}
+{%- set op = resource.operations[case.index] %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in case.path_args %}{% set args.list = args.list + [docs.literal(arg, "Models.")] %}{% endfor %}
+{#- The type of the body is the one of the parameter. #}
+{%- if case.body %}{% set args.list = args.list + ["Json.deserialize " ~ (case.body.json | tojson)] %}{% endif %}
+{%- set call = "mock.Client." ~ (docs.resource(resource.path) | replace("client.", "")) ~ "." ~ docs.method(op) ~ "(" ~ (args.list | join(", ")) ~ ")" %}
+
+[<Fact>]
+let ``{{ docs.method(op) }}`` () =
+    task {
+        use mock = new PerseidMock({{ case.response.status }}, {% if case.response.content_type %}Some {{ case.response.content_type | tojson }}{% else %}None{% endif %}, {{ case.response.body | tojson }})
+        let! result = {{ call }}
+{%- if op.response_is_event_stream %}
+        use stream = ok result
+        let! items = TaskSeq.toListAsync stream
+
+        for item in items do
+            ok item |> ignore
+{%- elif op.response_is_binary %}
+        use body = ok result
+        let! bytes = body.ReadAsBytes()
+        Assert.Equal({{ case.response.body | tojson }}, Text.Encoding.UTF8.GetString(ok bytes))
+{%- else %}
+        ok result |> ignore
+{%- endif %}
+        Assert.Equal<string list>([ {{ (case.method ~ " " ~ case.path) | tojson }} ], mock.Requests)
+    }
+{%- endfor %}

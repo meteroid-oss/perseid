@@ -82,7 +82,7 @@ runs:
         go-version: '1.24'
         cache: false
 
-    - if: contains(steps.setup.outputs.languages, 'csharp')
+    - if: contains(steps.setup.outputs.languages, 'csharp') || contains(steps.setup.outputs.languages, 'fsharp')
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: '8.0.x'

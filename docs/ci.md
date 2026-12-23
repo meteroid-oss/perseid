@@ -494,8 +494,8 @@ Without the image:
 - `perseid tools install [--dir <bin>]` downloads oasdiff and the formatters the SDKs of
   `perseid.toml` need, next to perseid by default.
 - `perseid tools list` prints them with their versions.
-- `rustfmt`, `gofmt` and the `dotnet` that installs `csharpier` come from the Rust, Go and .NET
-  toolchains.
+- `rustfmt`, `gofmt` and the `dotnet` that installs `csharpier` and `fantomas` come from the
+  Rust, Go and .NET toolchains.
 
 ## SDK tests
 
@@ -511,6 +511,7 @@ manual runs. The action builds the SDK and runs its tests, the generated ones an
 | Go | `go vet ./...`, `go test ./...` |
 | Java | `gradle build` (`./gradlew` when present) |
 | C# | `dotnet test` |
+| F# | `dotnet test`, told from C# by its `.fsproj` |
 
 - When the SDKs live in folders next to other code, it runs only on changes under them.
 - A pull request, or a push of one commit, tests only the SDKs it changes, and all of them when it
@@ -780,13 +781,13 @@ the next run of `sdks.yml`.
 
 ## Formatting
 
-Output goes through `rustfmt`, `biome`, `ruff`, `gofmt`, `google-java-format` and `csharpier`,
-with your SDK's own formatter configuration.
+Output goes through `rustfmt`, `biome`, `ruff`, `gofmt`, `google-java-format`, `csharpier` and
+`fantomas`, with your SDK's own formatter configuration.
 
 - Locally, a missing `biome` or `ruff` runs pinned through `npx` or `uvx`.
 - The Action runs `perseid tools install`, which downloads only the native formatters the
   configured languages need: no JVM, Node or Python setup.
-- `csharpier` installs as a .NET tool.
+- `csharpier` and `fantomas` install as .NET tools.
 
 ## The perseid npm package
 

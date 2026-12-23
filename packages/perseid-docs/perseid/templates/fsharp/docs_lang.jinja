@@ -1,0 +1,23 @@
+{#- perseid has had `docs-data`, which the docs read instead, since before it had F#: these only
+    name the SDK's own macros, for the fallback path. -#}
+{% import "docs_data.jinja" as data %}
+{% import "docs.jinja" as docs %}
+{% import "macros.fs.jinja" as m %}
+
+{% macro signature(resource, op) %}{{ data.signature(resource, op) }}{% endmacro %}
+
+{% macro install() %}{{ data.install() }}{% endmacro %}
+
+{% macro setup() %}{{ data.setup() }}{% endmacro %}
+
+{% macro method(resource, op) %}{{ data.method(resource, op) }}{% endmacro %}
+
+{% macro path_param(name) %}{{ m.param(name) }}{% endmacro %}
+
+{% macro param(p) %}{{ m.param(p.ident) }}{% endmacro %}
+
+{% macro field(f) %}{{ f.name | to_upper_camel_case }}{% endmacro %}
+
+{% macro type_name(name) %}{{ data.type_name(name) }}{% endmacro %}
+
+{% macro sample(ex) %}{{ data.sample(ex) }}{% endmacro %}

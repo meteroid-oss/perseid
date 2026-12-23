@@ -92,12 +92,12 @@ jobs:
       - run: cargo install --locked --path . --root "$RUNNER_TEMP/perseid"
       - run: |
           echo "$RUNNER_TEMP/perseid/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/perseid/bin/perseid" tools install typescript python java csharp
+          "$RUNNER_TEMP/perseid/bin/perseid" tools install typescript python java csharp fsharp
       - name: Generate
         working-directory: ${{ runner.temp }}
         run: |
           mkdir sdk && cd sdk
-          perseid init --sdks rust,typescript,python,go,java,csharp --spec "${{ startsWith(matrix.spec, 'https') && matrix.spec || format('{0}/{1}', github.workspace, matrix.spec) }}"
+          perseid init --sdks rust,typescript,python,go,java,csharp,fsharp --spec "${{ startsWith(matrix.spec, 'https') && matrix.spec || format('{0}/{1}', github.workspace, matrix.spec) }}"
           sed -i '/^name = /a round_trips = true' perseid.toml
           if [ "${{ endsWith(matrix.spec, 'workflows.yaml') }}" = true ]; then
             sed -i '/^name = /a workflows = ["${{ github.workspace }}/tests/fixtures/workflows/*.arazzo.yaml"]' perseid.toml
@@ -124,18 +124,20 @@ jobs:
         run: gradle build --no-daemon
       - working-directory: ${{ runner.temp }}/sdk/csharp
         run: dotnet build -warnaserror && dotnet test --no-build
+      - working-directory: ${{ runner.temp }}/sdk/fsharp
+        run: dotnet build -warnaserror && dotnet test --no-build
       - if: endsWith(matrix.spec, 'petstore.yaml')
         run: dotnet run --project tests/csharp -p:SdkProject="$RUNNER_TEMP/sdk/csharp/Petstore/Petstore.csproj"
       - name: Smoke tests against a mock server
         if: endsWith(matrix.spec, 'features.yaml')
         run: |
-          for language in typescript python go java rust csharp; do
+          for language in typescript python go java rust csharp fsharp; do
             tests/features/run.sh "$language" "$RUNNER_TEMP/sdk/$language"
           done
       - name: Arazzo workflows against a mock server
         if: endsWith(matrix.spec, 'workflows.yaml')
         run: |
-          for language in typescript python go java rust csharp; do
+          for language in typescript python go java rust csharp fsharp; do
             tests/workflows/run.sh "$language" "$RUNNER_TEMP/sdk/$language"
           done
 
@@ -146,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [rust, typescript, python, go, java, csharp]
+        language: [rust, typescript, python, go, java, csharp, fsharp]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -160,10 +162,10 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - uses: astral-sh/setup-uv@v6
-      - if: matrix.language == 'csharp'
+      - if: matrix.language == 'csharp' || matrix.language == 'fsharp'
         uses: actions/setup-dotnet@v4
         with:
-          # SDKs target .NET 8; the newest SDK builds them, with its stricter analyzers.
+          # The tests run on .NET 8; the newest SDK builds them, with its stricter analyzers.
           dotnet-version: |
             8.0.x
             10.0.x
@@ -179,6 +181,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           docker build -t perseid .
-          docker run --rm -v "$PWD/tests/fixtures:/work" perseid init --spec petstore.yaml --sdks rust,typescript,python,go,java,csharp
+          docker run --rm -v "$PWD/tests/fixtures:/work" perseid init --spec petstore.yaml --sdks rust,typescript,python,go,java,csharp,fsharp
           docker run --rm -v "$PWD/tests/fixtures:/work" perseid generate
           docker run --rm -v "$PWD/tests/fixtures:/work" perseid generate --check

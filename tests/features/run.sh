@@ -58,4 +58,23 @@ GRADLE
 </Project>
 CSPROJ
     dotnet run --project smoke ;;
+  fsharp)
+    mkdir -p smoke && cp "$here/Smoke.fs" smoke/
+    project=$(ls ./*/*.fsproj | grep -v -e '^./smoke/' -e '\.Tests/' | head -n 1)
+    cat > smoke/Smoke.fsproj <<FSPROJ
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Smoke.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../$project" />
+  </ItemGroup>
+</Project>
+FSPROJ
+    dotnet run --project smoke ;;
 esac

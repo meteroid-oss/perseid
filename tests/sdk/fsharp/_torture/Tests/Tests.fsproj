@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Support.fs" Condition="Exists('Support.fs')" />
+    <Compile Include="HttpTests.fs" Condition="Exists('HttpTests.fs')" />
+    <Compile Include="BinaryTests.fs" Condition="Exists('BinaryTests.fs')" />
+    <Compile Include="WireServer.fs" Condition="Exists('WireServer.fs')" />
+    <Compile Include="WireTests.fs" Condition="Exists('WireTests.fs')" />
+    <Compile Include="RoundTripTests.fs" Condition="Exists('RoundTripTests.fs')" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Torture/Torture.fsproj" />
+  </ItemGroup>
+</Project>

@@ -22,6 +22,7 @@ pub enum Tool {
     Ruff,
     GoogleJavaFormat,
     Csharpier,
+    Fantomas,
     Oasdiff,
 }
 
@@ -32,6 +33,7 @@ impl Tool {
             Tool::Ruff => "ruff",
             Tool::GoogleJavaFormat => "google-java-format",
             Tool::Csharpier => "csharpier",
+            Tool::Fantomas => "fantomas",
             Tool::Oasdiff => "oasdiff",
         }
     }
@@ -42,6 +44,7 @@ impl Tool {
             Tool::Ruff => format::RUFF,
             Tool::GoogleJavaFormat => format::GOOGLE_JAVA_FORMAT,
             Tool::Csharpier => format::CSHARPIER,
+            Tool::Fantomas => format::FANTOMAS,
             Tool::Oasdiff => format::OASDIFF,
         }
     }
@@ -56,6 +59,7 @@ pub fn needed<'a>(languages: impl IntoIterator<Item = &'a str>) -> Vec<Tool> {
             "python" => Some(Tool::Ruff),
             "java" => Some(Tool::GoogleJavaFormat),
             "csharp" => Some(Tool::Csharpier),
+            "fsharp" => Some(Tool::Fantomas),
             _ => None,
         })
         .collect();
@@ -138,7 +142,7 @@ fn source(tool: Tool, os: &str, arch: &str) -> Result<Source> {
                 member: "oasdiff".into(),
             }
         }
-        Tool::Csharpier => Source::DotnetTool,
+        Tool::Csharpier | Tool::Fantomas => Source::DotnetTool,
     })
 }
 

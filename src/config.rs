@@ -12,7 +12,15 @@ use serde_json::{Value, json};
 use crate::spec::{Filters, IncludeMode};
 
 pub const FILE: &str = "perseid.toml";
-pub const LANGUAGES: [&str; 6] = ["rust", "typescript", "python", "go", "java", "csharp"];
+pub const LANGUAGES: [&str; 7] = [
+    "rust",
+    "typescript",
+    "python",
+    "go",
+    "java",
+    "csharp",
+    "fsharp",
+];
 pub const SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/meteroid-oss/perseid/main/perseid.schema.json";
 
@@ -138,6 +146,10 @@ pub struct Config {
     #[serde(default, deserialize_with = "target::<CSharp, _>")]
     #[schemars(with = "Option<CSharp>")]
     pub csharp: Option<Target>,
+    /// The F# SDK, a NuGet package.
+    #[serde(default, deserialize_with = "target::<FSharp, _>")]
+    #[schemars(with = "Option<FSharp>")]
+    pub fsharp: Option<Target>,
     /// What perseid writes besides the SDKs, each into one folder of a repository through pull
     /// requests: `[targets.docs]`.
     #[serde(default)]
@@ -222,6 +234,7 @@ pub enum Language {
     Go,
     Java,
     Csharp,
+    Fsharp,
 }
 
 impl Language {
@@ -456,6 +469,7 @@ language!(Go, "Go package name: the snake_case `name` by default." {
 });
 language!(Java, "Java package: `com.{name}` by default." {});
 language!(CSharp, "Root namespace and NuGet package: `name` by default." {});
+language!(FSharp, "Root namespace and NuGet package: `name` by default." {});
 
 fn target<'de, T, D>(d: D) -> Result<Option<Target>, D::Error>
 where
@@ -790,7 +804,7 @@ impl Config {
         Ok(())
     }
 
-    fn tables(&self) -> [&Option<Target>; 6] {
+    fn tables(&self) -> [&Option<Target>; 7] {
         [
             &self.rust,
             &self.typescript,
@@ -798,6 +812,7 @@ impl Config {
             &self.go,
             &self.java,
             &self.csharp,
+            &self.fsharp,
         ]
     }
 
@@ -921,7 +936,7 @@ impl Config {
             .unwrap_or_else(|| match sdk.language {
                 "java" => format!("com.{}", snake.replace('_', "")),
                 "typescript" => self.name.to_kebab_case(),
-                "csharp" => self.name.clone(),
+                "csharp" | "fsharp" => self.name.clone(),
                 "go" => snake.replace('_', ""),
                 _ => snake,
             })
@@ -1008,6 +1023,12 @@ impl Config {
                     "new (string Name, string Value)[] {{ {} }}",
                     entries.join(", ")
                 )
+            }
+            "fsharp" => {
+                let entries: Vec<String> = pairs
+                    .map(|(n, v)| format!("({}, {})", quoted(n), quoted(v)))
+                    .collect();
+                format!("[ {} ]", entries.join("; "))
             }
             _ => String::new(),
         }
@@ -1251,7 +1272,8 @@ fn released_version(dir: &Path, path: &str) -> Option<String> {
     manifest[key].as_str().map(str::to_owned)
 }
 
-/// `<Version>` of the first `.csproj` in `dir` or one level below, as `perseid generate` lays out C# SDKs.
+/// `<Version>` of the first `.csproj` or `.fsproj` in `dir` or one level below, as `perseid
+/// generate` lays out .NET SDKs.
 fn csproj_version(dir: &Path) -> Option<String> {
     let entries = |dir: &Path| {
         let mut paths: Vec<_> = std::fs::read_dir(dir)
@@ -1267,7 +1289,10 @@ fn csproj_version(dir: &Path) -> Option<String> {
     top.iter()
         .cloned()
         .chain(nested)
-        .filter(|p| p.extension().is_some_and(|e| e == "csproj"))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e == "csproj" || e == "fsproj")
+        })
         .find_map(|project| {
             let text = std::fs::read_to_string(project).ok()?;
             let start = text.find("<Version>")? + "<Version>".len();

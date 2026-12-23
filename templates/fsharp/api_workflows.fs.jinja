@@ -1,0 +1,453 @@
+{% import "macros.fs.jinja" as m -%}
+{% set _ = set_summary_filename("ArazzoWorkflowsTests.fs") -%}
+{% macro value(v) %}(resolve {{ v | tojson | tojson }} ctx){% endmacro -%}
+// this file is @generated
+/// The Arazzo workflows of perseid.toml, run against the server at {{ sdk.env_prefix }}_TEST_BASE_URL with the
+/// API key {{ sdk.env_prefix }}_TEST_API_KEY.
+module {{ sdk.package_name }}.Tests.ArazzoWorkflowsTests
+
+#nowarn "44" // the API may deprecate operations
+
+open System
+open System.Collections.Generic
+open System.Globalization
+open System.Net.Http
+open System.Net.Http.Headers
+open System.Text
+open System.Text.Json
+open System.Text.Json.Nodes
+open System.Threading
+open System.Threading.Tasks
+open Xunit
+// Not opened: the SDK has a `JsonValue` of its own.
+type private Sdk = {{ sdk.package_name }}.{{ sdk.client_name }}Client
+type private SdkOptions = {{ sdk.package_name }}.{{ sdk.client_name }}ClientOptions
+type private ApiError = {{ sdk.package_name }}.ApiError
+
+let baseUrl = Environment.GetEnvironmentVariable "{{ sdk.env_prefix }}_TEST_BASE_URL"
+let apiKey = Environment.GetEnvironmentVariable "{{ sdk.env_prefix }}_TEST_API_KEY"
+
+/// A test that runs only when {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY are set.
+type ArazzoFactAttribute() as this =
+    inherit FactAttribute()
+
+    do
+        if String.IsNullOrEmpty baseUrl || String.IsNullOrEmpty apiKey then
+            this.Skip <- "set {{ sdk.env_prefix }}_TEST_BASE_URL and {{ sdk.env_prefix }}_TEST_API_KEY to run the workflows"
+
+/// The status, JSON body and headers, by lowercase name, of a response.
+type Outcome =
+    { Status: int
+      Body: JsonNode
+      Headers: Dictionary<string, string> }
+
+let headersOf (all: HttpHeaders seq) =
+    let headers = Dictionary<string, string>()
+
+    for h in all do
+        if not (isNull h) then
+            for KeyValue(name, values) in h do
+                headers[name.ToLowerInvariant()] <- String.Join(", ", values)
+
+    headers
+
+/// Keeps the status and headers of the last response, which the SDK's values leave out.
+[<Sealed>]
+type Recorder() =
+    inherit DelegatingHandler(new HttpClientHandler())
+
+    member val Status = 0 with get, set
+    member val Headers = Dictionary<string, string>() with get, set
+
+    member private _.Forward(request, cancellationToken) = base.SendAsync(request, cancellationToken)
+
+    override this.SendAsync(request, cancellationToken) =
+        task {
+            let! response = this.Forward(request, cancellationToken)
+            this.Status <- int response.StatusCode
+            this.Headers <- headersOf [ response.Headers; response.Content.Headers ]
+            return response
+        }
+
+let newClient (recorder: Recorder) =
+    new Sdk(
+        { SdkOptions.Default with
+            BaseUrl = Some baseUrl
+            Token = Some apiKey
+            HttpClient = Some(new HttpClient(recorder, Timeout = Timeout.InfiniteTimeSpan)) }
+    )
+
+let clone (value: JsonNode) =
+    if isNull value then null else value.DeepClone()
+
+let text (value: JsonNode) =
+    match value with
+    | null -> "null"
+    | :? JsonValue as v ->
+        match v.TryGetValue<string>() with
+        | true, s -> s
+        | _ -> v.ToJsonString()
+    | v -> v.ToJsonString()
+
+let str (value: JsonNode) =
+    if isNull value then null else value.GetValue<string>()
+
+/// The JSON template `template` with the values of its expressions.
+let rec fill (template: JsonNode) (ctx: Dictionary<string, JsonNode>) : JsonNode =
+    match template with
+    | :? JsonArray as items -> JsonArray(items |> Seq.map (fun item -> fill item ctx) |> Array.ofSeq) :> JsonNode
+    | :? JsonObject as map when (map["$expr"] :? JsonValue) ->
+        let key = str map["$expr"]
+        Assert.True(ctx.ContainsKey key, $"`{key}` has no value")
+        clone ctx[key]
+    | :? JsonObject as map when (map["$concat"] :? JsonArray) ->
+        let parts = map["$concat"].AsArray() |> Seq.map (fun part -> text (fill part ctx))
+        JsonValue.Create(String.Concat parts) :> JsonNode
+    | :? JsonObject as map ->
+        let result = JsonObject()
+
+        for KeyValue(key, item) in map do
+            result[key] <- fill item ctx
+
+        result :> JsonNode
+    | other -> clone other
+
+let resolve (template: string) ctx = fill (JsonNode.Parse template) ctx
+
+/// The value at the JSON pointer `path` of `value`, null when there is none.
+let pointer (value: JsonNode) (path: string) =
+    if path = "" then
+        clone value
+    else
+        let mutable current = value
+
+        for token in path.Substring(1).Split('/') do
+            let key = token.Replace("~1", "/").Replace("~0", "~")
+
+            current <-
+                match current with
+                | :? JsonObject as map -> map[key]
+                | :? JsonArray as list ->
+                    match Int32.TryParse key with
+                    | true, i when i >= 0 && i < list.Count -> list[i]
+                    | _ when key = "length" -> JsonValue.Create(list.Count) :> JsonNode
+                    | _ -> null
+                | _ -> null
+
+        clone current
+
+/// A number, from a number or numeric text.
+let number (value: JsonNode) =
+    let spelled =
+        match value with
+        | null -> None
+        | v when v.GetValueKind() = JsonValueKind.Number -> Some(v.ToJsonString())
+        | v when v.GetValueKind() = JsonValueKind.String -> Some(v.GetValue<string>())
+        | _ -> None
+
+    match spelled with
+    | Some t ->
+        match Decimal.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture) with
+        | true, n -> Some n
+        | _ -> None
+    | None -> None
+
+/// Whether JSON `a` equals `b`, text equalling the scalar it spells, as headers do.
+let same (a: JsonNode) (b: JsonNode) =
+    let kind (n: JsonNode) =
+        if isNull n then None else Some(n.GetValueKind())
+
+    let scalar k =
+        k = Some JsonValueKind.Number || k = Some JsonValueKind.True || k = Some JsonValueKind.False
+
+    let ka, kb = kind a, kind b
+
+    if ka = Some JsonValueKind.Number && kb = Some JsonValueKind.Number then
+        number a = number b
+    elif (ka = Some JsonValueKind.String && scalar kb) || (kb = Some JsonValueKind.String && scalar ka) then
+        text a = text b
+    else
+        JsonNode.DeepEquals(a, b)
+
+/// Why the response fails `criteria`, if it does. Without criteria, it needs a 2xx status.
+let failure (result: Outcome) (criteria: JsonNode) : string option =
+    let list = criteria.AsArray()
+
+    if list.Count = 0 then
+        if result.Status >= 200 && result.Status < 300 then
+            None
+        else
+            Some $"status {result.Status}: {text result.Body}"
+    else
+        list
+        |> Seq.tryPick (fun criterion ->
+            let reason = ref None
+
+            let holds (clause: JsonNode) =
+                let found =
+                    match str clause["subject"] with
+                    | "status" -> JsonValue.Create(result.Status) :> JsonNode
+                    | "header" ->
+                        match result.Headers.TryGetValue(str clause["name"]) with
+                        | true, h -> JsonValue.Create(h) :> JsonNode
+                        | _ -> null
+                    | _ -> pointer result.Body (str clause["pointer"])
+
+                let expected = clause["value"]
+
+                let numeric compare =
+                    match number found, number expected with
+                    | Some n, Some e -> compare n e
+                    | _ -> false
+
+                let ok =
+                    match str clause["op"] with
+                    | "==" -> same found expected
+                    | "!=" -> not (same found expected)
+                    | "<" -> numeric (<)
+                    | "<=" -> numeric (<=)
+                    | ">" -> numeric (>)
+                    | _ -> numeric (>=)
+
+                if reason.Value.IsNone && not ok then
+                    reason.Value <- Some $"found {text found}"
+
+                ok
+
+            let met =
+                criterion["any"].AsArray()
+                |> Seq.exists (fun group -> group.AsArray() |> Seq.forall holds)
+
+            if met then
+                None
+            else
+                let why = reason.Value |> Option.defaultValue ""
+                let claim = str criterion["text"]
+                Some $"`{claim}` is false: {why} (status {result.Status}, body {text result.Body})")
+
+/// The input of the environment variable `name`: its text, or the JSON it holds.
+let input (name: string) (asText: bool) : JsonNode =
+    let value = Environment.GetEnvironmentVariable name
+    Assert.True(not (isNull value), $"set {name}: the workflow reads it, and it has no default")
+
+    if asText then
+        JsonValue.Create(value) :> JsonNode
+    else
+        JsonNode.Parse value
+
+/// The JSON `value` as the `'T` a parameter takes, a scalar as its text when that is text.
+let convert<'T> (value: JsonNode) : 'T =
+    match value with
+    | :? JsonValue as scalar when
+        typeof<'T> = typeof<string>
+        && (scalar.GetValueKind() = JsonValueKind.Number
+            || scalar.GetValueKind() = JsonValueKind.True
+            || scalar.GetValueKind() = JsonValueKind.False)
+        ->
+        unbox<'T> (box (scalar.ToJsonString()))
+    | _ -> {{ sdk.package_name }}.Json.deserialize<'T> (if isNull value then "null" else value.ToJsonString())
+
+/// The outcome of a call of the SDK: its value as JSON, or the error response.
+let sdk (recorder: Recorder) (call: unit -> Task<Result<'T, ApiError>>) : Task<Outcome> =
+    task {
+        match! call () with
+        | Ok value ->
+            let body =
+                if isNull (box value) then
+                    null
+                else
+                    JsonNode.Parse({{ sdk.package_name }}.Json.serialize value)
+
+            return
+                { Status = recorder.Status
+                  Body = body
+                  Headers = recorder.Headers }
+        | Error error ->
+            match error.Http with
+            | Some http ->
+                let body =
+                    if String.IsNullOrEmpty http.Body then
+                        null
+                    else
+                        try
+                            JsonNode.Parse http.Body
+                        with :? JsonException ->
+                            JsonValue.Create(http.Body) :> JsonNode
+
+                let headers = Dictionary<string, string>()
+
+                for KeyValue(name, values) in http.Headers do
+                    headers[name] <- String.Join(", ", values)
+
+                return
+                    { Status = http.Status
+                      Body = body
+                      Headers = headers }
+            | None -> return failwith $"the call failed: {error.Message}"
+    }
+
+/// How long a call of another source description may take: {{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT seconds, 10
+/// minutes by default, as test endpoints such as a clock's advance can be slow.
+let httpTimeout () =
+    match
+        Double.TryParse(
+            Environment.GetEnvironmentVariable "{{ sdk.env_prefix }}_TEST_HTTP_TIMEOUT",
+            NumberStyles.Float,
+            CultureInfo.InvariantCulture
+        )
+    with
+    | true, seconds when seconds > 0.0 -> TimeSpan.FromSeconds seconds
+    | _ -> TimeSpan.FromMinutes 10.0
+
+/// A call of an operation the SDK leaves out, with the SDK's base URL and credentials.
+let http
+    (method: string)
+    (path: string)
+    (query: (string * JsonNode) list)
+    (headers: (string * JsonNode) list)
+    (body: JsonNode)
+    : Task<Outcome> =
+    task {
+        let pairs =
+            [ for name, value in query do
+                  yield Uri.EscapeDataString name + "=" + Uri.EscapeDataString(text value)
+{%- set auth = workflows.http_auth %}
+{%- if auth and auth.in == "query" %}
+              yield {{ auth.name | tojson }} + "=" + Uri.EscapeDataString apiKey
+{%- endif %} ]
+
+        let url =
+            baseUrl.TrimEnd('/') + path + (if pairs.IsEmpty then "" else "?" + String.Join("&", pairs))
+
+        use request = new HttpRequestMessage(HttpMethod method, url)
+
+        for name, value in headers do
+            request.Headers.TryAddWithoutValidation(name, text value) |> ignore
+{%- if auth and auth.in == "cookie" %}
+
+        request.Headers.TryAddWithoutValidation("Cookie", {{ auth.name | tojson }} + "=" + Uri.EscapeDataString apiKey)
+        |> ignore
+{%- elif auth and auth.in == "header" %}
+
+        request.Headers.TryAddWithoutValidation({{ auth.name | tojson }}, {{ auth.prefix | tojson }} + apiKey)
+        |> ignore
+{%- endif %}
+
+        if not (isNull body) then
+            request.Content <- new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+
+        use client = new HttpClient(Timeout = httpTimeout ())
+        use! response = client.SendAsync request
+        let! received = response.Content.ReadAsStringAsync()
+        let headers = headersOf [ response.Headers; response.Content.Headers ]
+
+        let body =
+            if received.Length = 0 then
+                null
+            else
+                try
+                    JsonNode.Parse received
+                with :? JsonException ->
+                    JsonValue.Create(received) :> JsonNode
+
+        return
+            { Status = int response.StatusCode
+              Body = body
+              Headers = headers }
+    }
+
+/// Runs `call` until its response meets `criteria`, `limit` more times at most.
+let step (id: string) (call: unit -> Task<Outcome>) (criteria: JsonNode) (afterMs: int) (limit: int) =
+    task {
+        let mutable attempt = 0
+        let mutable outcome = None
+
+        while outcome.IsNone do
+            let! result = call ()
+
+            match failure result criteria with
+            | None -> outcome <- Some result
+            | Some reason ->
+                Assert.True(attempt < limit, $"step {id}: {reason}")
+                attempt <- attempt + 1
+                do! Task.Delay afterMs
+
+        return outcome.Value
+    }
+
+let unique (name: string) =
+    $"{name}-{Guid.NewGuid():N}".Substring(0, name.Length + 13)
+{%- for w in workflows.workflows %}
+{% if w.summary %}
+/// {{ w.summary | replace("\n", " ") }}
+{%- endif %}
+[<ArazzoFact>]
+let ``{{ w.id | to_upper_camel_case }}`` () =
+    task {
+        use recorder = new Recorder()
+        use client = newClient recorder
+        let ctx = Dictionary<string, JsonNode>()
+{%- for input in w.inputs %}
+        ctx[{{ ("inputs." ~ input.name) | tojson }}] <- {% if input.unique %}JsonValue.Create(unique {{ input.name | tojson }}) :> JsonNode{% elif input.env %}input "{{ sdk.env_prefix }}_TEST_INPUT_{{ input.env }}" {{ "true" if input.text else "false" }}{% else %}JsonNode.Parse {{ input.value | tojson | tojson }}{% endif %}
+{%- endfor %}
+{%- for s in w.steps %}
+{%- if s.sdk %}
+{%- set resource = api.resources | selectattr("name", "equalto", s.sdk.resource) | first %}
+{%- set op = resource.operations[s.sdk.index] %}
+{#- The parameters are passed by name, as the resource template names them. #}
+{%- set ids = namespace(taken=[]) %}
+{%- for p in op.path_params %}{% set ids.taken = ids.taken + [m.param(p)] %}{% endfor %}
+{%- set body_id = "body" if "body" not in ids.taken else "requestBody" %}
+{%- set ids.taken = ids.taken + [body_id] %}
+{%- set args = namespace(list=[]) %}
+{%- for arg in s.sdk.path_args %}{% set args.list = args.list + [m.param(arg.name) ~ " = convert " ~ value(arg.value)] %}{% endfor %}
+{%- if s.sdk.body %}{% set args.list = args.list + [body_id ~ " = convert " ~ value(s.sdk.body.value)] %}{% endif %}
+{%- for p in op.query_params %}
+{%- set id = m.param(p.ident) %}{% set id = id ~ "Query" if id in ids.taken else id %}
+{%- set ids.taken = ids.taken + [id] %}
+{%- for arg in s.sdk.query_args if arg.name == p.name %}{% set args.list = args.list + [id ~ " = convert " ~ value(arg.value)] %}{% endfor %}
+{%- endfor %}
+{%- for p in op.header_params %}
+{%- set id = m.param(p.ident) %}{% set id = id ~ "Header" if id in ids.taken else id %}
+{%- set ids.taken = ids.taken + [id] %}
+{%- for arg in s.sdk.header_args if arg.name == p.name and not p.cookie %}{% set args.list = args.list + [id ~ " = convert " ~ value(arg.value)] %}{% endfor %}
+{%- endfor %}
+
+        let! result =
+            step
+                {{ s.id | tojson }}
+                (fun () ->
+                    sdk recorder (fun () ->
+                        client{% for a in resource.path %}.{{ a | to_upper_camel_case }}{% endfor %}.{{ op.name | to_upper_camel_case }}({{ args.list | join(", ") }})))
+{%- else %}
+
+        let! result =
+            step
+                {{ s.id | tojson }}
+                (fun () ->
+                    http
+                        {{ s.http.method | tojson }}
+                        ({{ s.http.path | tojson }}{% for arg in s.http.path_args %}.Replace({{ ("{" ~ arg.name ~ "}") | tojson }}, Uri.EscapeDataString(text {{ value(arg.value) }})){% endfor %})
+                        [ {%- for arg in s.http.query %} {{ arg.name | tojson }}, {{ value(arg.value) }}{% if not loop.last %};{% endif %}{% endfor %} ]
+                        [ {%- for arg in s.http.headers %} {{ arg.name | tojson }}, {{ value(arg.value) }}{% if not loop.last %};{% endif %}{% endfor %} ]
+                        {% if s.http.body is not none %}{{ value(s.http.body) }}{% else %}null{% endif %})
+{%- endif %}
+                {{ value(s.success) }}
+                {{ s.retry.after_ms if s.retry else 0 }}
+                {{ s.retry.limit if s.retry else 0 }}
+{%- for o in s.outputs %}
+
+        ctx[{{ ("steps." ~ s.id ~ ".outputs." ~ o.name) | tojson }}] <-
+{%- if o.subject == "status" %} JsonValue.Create(result.Status) :> JsonNode
+{%- elif o.subject == "header" %}
+            match result.Headers.TryGetValue {{ o.header | tojson }} with
+            | true, h -> JsonValue.Create(h) :> JsonNode
+            | _ -> null
+{%- else %} pointer result.Body {{ o.pointer | tojson }}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+
+        return ()
+    }
+{%- endfor %}

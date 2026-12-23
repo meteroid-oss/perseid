@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         spec: [stripe, github, openai]
-        language: [rust, typescript, python, go, java, csharp]
+        language: [rust, typescript, python, go, java, csharp, fsharp]
         include:
           - spec: stripe
             url: https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json
@@ -49,7 +49,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
       - if: matrix.language == 'python'
         uses: astral-sh/setup-uv@v6
-      - if: matrix.language == 'csharp'
+      - if: matrix.language == 'csharp' || matrix.language == 'fsharp'
         uses: actions/setup-dotnet@v4
         with:
           # SDKs target .NET 8; the newest SDK builds them, with its stricter analyzers.
@@ -91,4 +91,7 @@ jobs:
         run: gradle compileJava --no-daemon
       - if: matrix.language == 'csharp'
         working-directory: ${{ runner.temp }}/sdk/csharp
+        run: dotnet build -warnaserror
+      - if: matrix.language == 'fsharp'
+        working-directory: ${{ runner.temp }}/sdk/fsharp
         run: dotnet build -warnaserror

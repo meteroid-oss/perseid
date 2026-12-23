@@ -71,6 +71,7 @@ decodes.
 | Go | `*_test.go` | `go test ./...` |
 | Java | `src/test/java/.../api/` | `gradle test`, with JUnit 5 |
 | C# | `Acme.Tests/` | `dotnet test`, with xUnit |
+| F# | `Acme.Tests/*OperationsTests.fs` | `dotnet test`, with xUnit |
 
 - Some operations get no test: those with required query or header parameters, multipart,
   binary or list bodies, or non-scalar path parameters.
@@ -93,6 +94,7 @@ value. What comes back must be the same JSON, up to the spelling of date-times a
 | Go | `round_trips_test.go` | `testdata/round_trips.json` |
 | Java | `src/test/java/.../api/RoundTripsTest.java` | `src/test/resources/.../api/round_trips.json` |
 | C# | `Acme.Tests/RoundTripsTests.cs` | `Acme.Tests/round_trips.json` |
+| F# | `Acme.Tests/RoundTripsTests.fs`, run with `dotnet test` | `Acme.Tests/round_trips.json` |
 
 - It's off by default: the samples grow with the spec, to 19 MB for Stripe's and 25 MB for GitHub's.
 - It needs `tests`, and leaving it out deletes the generated round trips.
@@ -1047,3 +1049,126 @@ with `StatusCode`, `Headers`, `RequestId` and `Value`.
 - `ApiException.cs` is yours after the first generation. It formats its message with
   `ApiExceptionExtensions.Describe(statusCode, body)`: call it from the constructor of an older
   one, which reads `Acme API error (status 429): {body}`.
+
+## F# (preview)
+
+The F# SDK is a native F# library, not a wrapper of the C# one: records, unions, `option` and
+`Result`. It is a preview. The [webhook verifier](customizing.md#webhooks) returns a
+`Result<unit, WebhookError>`.
+
+### Install
+
+```sh
+dotnet add package Acme
+```
+
+.NET Standard 2.1 (.NET Core 3.0 and later, .NET 5 and later, Mono, Unity), with
+`FSharp.Control.TaskSeq` for paging and streams and `System.Text.Json`.
+
+### Client
+
+```fsharp
+open Acme
+open Acme.Models
+
+use client = new AcmeClient({ AcmeClientOptions.Default with Token = Some "key"; MaxRetries = 5 })
+```
+
+`new AcmeClient()` reads `ACME_API_KEY` and `ACME_BASE_URL`. `AcmeClientOptions` is a record:
+`ApiKeys` maps API key schemes by name, `BasicAuth` takes a user name and password, `ClientId` and
+`ClientSecret` (else `ACME_CLIENT_ID` and `ACME_CLIENT_SECRET`) get OAuth2 tokens with the client
+credentials flow, `HttpClient` sends through a client of yours, and `Log` receives each attempt.
+Every operation also takes `requestOptions`: a `RequestOptions` record of the `Headers`,
+`Timeout`, `MaxRetries` and `IdempotencyKey` of the call.
+
+### Calls and errors
+
+Each operation returns a `Task<Result<'T, ApiError>>`; only cancellation and an unusable
+argument, such as a `..` path parameter, throw. Path
+parameters and the body come first, then query and header parameters, the optional ones as F#
+optional arguments:
+
+```fsharp
+task {
+    match! client.Customers.List(limit = 10) with
+    | Ok page -> printfn "%A" page.Data
+    | Error(NotFound e) -> printfn "%s" e.Body
+    | Error(Timeout | Network _) -> printfn "unreachable"
+    | Error error -> printfn "%s" error.Message
+}
+```
+
+`ApiError` has a case per status (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`,
+`Conflict`, `UnprocessableEntity`, `RateLimited`, `ServerError`, `Status`), each with an
+`HttpError` of the `Status`, `Body` and `Headers`, whose `TryDecode<'E>()` reads the body as an
+error model; then `Timeout`, `Network` and `Decode`. `ApiResult.orThrow` raises an `ApiException`
+instead.
+
+### Pagination
+
+A paginated operation `List` has a `ListAll` twin with the same parameters: an
+`IAsyncEnumerable<Result<'Item, ApiError>>` of every item of every page, fetched as it is read. An
+error is its last element.
+
+### Streaming
+
+An operation answering `text/event-stream` returns an `EventStream<'T>`: an
+`IAsyncEnumerable<Result<'T, ApiError>>` of the JSON data of each event, as it arrives, until a
+`[DONE]`. An error before the stream is the `Error` of the call; one during it, such as an `error`
+event or a broken connection, is its last element. A stream naming no schema gives each
+`SseEvent` (`Event`, `Data`, `Id`, `Retry`). `LastEventId` resumes it.
+
+```fsharp
+task {
+    match! client.Chat.CreateCompletionStream(request) with
+    | Ok stream ->
+        use stream = stream
+
+        do!
+            stream
+            |> TaskSeq.iter (function
+                | Ok chunk -> printf "%s" chunk.Delta
+                | Error error -> eprintfn "%s" error.Message)
+    | Error error -> eprintfn "%s" error.Message
+}
+```
+
+An operation that answers JSON or events by a body property such as `stream: true` has a
+`...Stream` twin setting it.
+
+### Files
+
+- A binary body is an `Upload`: `Upload.FromBytes(bytes, "a.png")`, `Upload.FromStream(stream)`
+  or `Upload.FromFile(path)`. A stream is read once, so the request is not retried.
+- A `multipart/form-data` body is a record of its fields, generated with the resource:
+  `{ File = Upload.FromFile "a.txt"; Purpose = "assistants" }`. Objects are sent as JSON parts,
+  lists as repeated parts.
+- A binary response is a `BinaryResponse`, read as it arrives: `ReadAsBytes()`,
+  `OpenStream()` or `WriteToFile(path)`, with its `ContentType` and `Headers`. Dispose of it
+  once read. The client's timeout bounds its headers, not the download.
+
+### Models
+
+- Models are in `Models/Types.fs`, a `namespace rec`, so that they may refer to each other in any
+  order. `Generated.props` lists the sources in the order F# compiles them; the `.fsproj` imports
+  it and is yours.
+- Records: a property is an `option` unless required and not nullable. `Customer.Create(...)`
+  takes the required properties: `{ Customer.Create(id) with Email = Some "a@b.c" }`.
+- Nullable optional PATCH fields are `Skippable<'T option>`: `Skip` leaves them out,
+  `Include None` sends `null`.
+- Unknown properties are kept in `AdditionalProperties`, a `Map<string, JsonValue>`.
+- String enums are unions with `[<RequireQualifiedAccess>]`, plus an `Other of string` case for
+  values the SDK does not know. Integer enums are .NET enums.
+- A union (`oneOf`, `anyOf`) is a discriminated union with a case per variant, named after the
+  variant's model or JSON type: `CustomerOrId.Customer c`, `CustomerOrId.String id`. Variants are
+  told apart as in the other SDKs, by JSON type, then by the conditions or properties of objects.
+- An object tagged by a discriminator is a discriminated union with a case per tag, holding the
+  variant's model: `Event.Created created`. A variant without data is a case without data. When
+  the content is beside the tag (`{"kind": ..., "data": ...}`), the other properties are a
+  record of their own, the second value of each case.
+- Unions are `[<RequireQualifiedAccess>]`. Values of no known variant are `Unrecognized`, kept
+  as `JsonValue` and sent back unchanged.
+- Date-times are `DateTimeOffset`s. Dates (`format: date`) are `DateTime`s, sent as
+  `yyyy-MM-dd`: .NET Standard has no `DateOnly`.
+- Untyped JSON is a `JsonValue`, compared by content; `.Element` is its `JsonElement`.
+- `Json.serialize` and `Json.deserialize` read and write models as the API does.

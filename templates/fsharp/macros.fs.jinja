@@ -1,0 +1,137 @@
+{# Markdown text as XML doc text: escaped, with `code` spans as <c>. -#}
+{% macro xml(text) -%}
+{% set escaped = text | replace("&", "&amp;") | replace("<", "&lt;") | replace(">", "&gt;") -%}
+{% set parts = escaped | split("`") | list -%}
+{% if parts | length is odd and "```" not in escaped -%}
+{% for part in parts %}{% if loop.index is even %}<c>{{ part }}</c>{% else %}{{ part }}{% endif %}{% endfor %}
+{%- else -%}
+{{ escaped }}
+{%- endif %}
+{%- endmacro %}
+
+{# The XML doc of a Markdown description, `fallback` without one: its first paragraph as the
+   summary, the others as remarks. -#}
+{% macro doc(text, fallback="") -%}
+{% set text = text | default("", true) | trim -%}
+{% set text = text if text else fallback -%}
+{% if text -%}
+{% set blocks = text | split("\n\n") | list if "```" not in text else [text] -%}
+{% set out = namespace(lines=["<summary>", xml(blocks[0]), "</summary>"]) -%}
+{% if blocks | length > 1 -%}
+{% set out.lines = out.lines + ["<remarks>"] -%}
+{% for b in blocks[1:] %}{% set out.lines = out.lines + ["<para>", xml(b), "</para>"] %}{% endfor -%}
+{% set out.lines = out.lines + ["</remarks>"] -%}
+{% endif -%}
+{{ out.lines | join("\n") | to_doc_comment(style="fsharp") }}
+{%- endif %}
+{%- endmacro %}
+
+{# A camelCase parameter name, renamed when it is a keyword or a name the method uses itself. -#}
+{% macro param(name) -%}
+{% set id = name | ident("camel", "fsharp") -%}
+{% if id in ["cancellationToken", "requestOptions", "transport", "request", "this", "task", "result"] %}{{ id }}Param{% else %}{{ id }}{% endif %}
+{%- endmacro %}
+
+{# The class of a resource: `ActivityApi` for both `activity` and a renamed `activity_api`. -#}
+{% macro resource_class(name) -%}
+{% set id = name | to_upper_camel_case -%}
+{{ id }}{% if not id is endingwith "Api" %}Api{% endif %}
+{%- endmacro %}
+
+{# The union a field of the model `owner` holds, directly or in collections, empty without:
+   named after both, with a `Union` suffix when a model `taken` has the name. -#}
+{% macro union_name(field, owner, taken=[]) -%}
+{% set t = namespace(ty=field.type) -%}
+{% for _ in range(8) -%}
+{% if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif -%}
+{% endfor -%}
+{% if t.ty.is_union() -%}
+{% set id = owner ~ (field.name | to_rust_variant) -%}
+{{ id }}{% if id in taken %}Union{% endif %}
+{%- endif %}
+{%- endmacro %}
+
+{# The F# type of `ty`, its union, if any, named `union`. -#}
+{% macro typed(ty, union="") -%}
+{% if union %}{{ ty.to_fsharp() | replace("JsonValue", union) }}{% else %}{{ ty.to_fsharp() }}{% endif %}
+{%- endmacro %}
+
+{# The F# type of a field of a model of `owner`, its union named `union`: an option unless
+   required and not nullable, `Skippable` when the model tells `null` from absent. -#}
+{% macro field_type(field, owner, union="") -%}
+{% set ty = typed(field.type, union) -%}
+{% if not field.required and field.nullable and owner in tri_state_types %}Skippable<{{ ty }} option>
+{%- elif field.nullable or not field.required %}{{ ty }} option
+{%- else %}{{ ty }}{% endif %}
+{%- endmacro %}
+
+{# The record of the fields of a `multipart/form-data` body. -#}
+{% macro multipart_class(resource, op) -%}
+{{ resource.name | to_upper_camel_case }}{{ op.name | to_upper_camel_case }}Body
+{%- endmacro %}
+
+{# The type of a request body: its schema, a list of it, its JSON type, an upload or the record of
+   its multipart fields. -#}
+{% macro body_type(op, resource) -%}
+{% if op.request_body_schema_name is defined -%}
+{{ op.request_body_schema_name | to_upper_camel_case }}{% if op.request_body_is_list | default(false) %} list{% endif %}
+{%- elif op.request_body_json_type is defined -%}
+{{ typed(op.request_body_json_type, op.request_body_union | to_upper_camel_case if op.request_body_union else "") }}
+{%- elif op.request_body_kind == "binary" -%}
+Upload
+{%- elif op.request_body_kind == "multipart" -%}
+{{ multipart_class(resource, op) }}
+{%- endif %}
+{%- endmacro %}
+
+{# The union named after the event schema of an event stream, when that schema is an alias of a
+   type holding a union; empty otherwise. -#}
+{% macro event_union(op) -%}
+{% if op.event_json_type is defined -%}
+{% set t = namespace(ty=op.event_json_type) -%}
+{% for _ in range(8) -%}
+{% if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif -%}
+{% endfor -%}
+{% if t.ty.is_union() %}{{ op.event_schema_name }}{% endif -%}
+{% endif -%}
+{%- endmacro %}
+
+{# The type of the data of each event of a stream naming its schema, empty for raw events. -#}
+{% macro event_type(op) -%}
+{% if op.event_json_type is defined -%}
+{% set union = event_union(op) -%}
+{{ typed(op.event_json_type, union | to_upper_camel_case if union else "") }}
+{%- elif op.event_schema_name is defined -%}
+{{ op.event_schema_name | to_upper_camel_case }}
+{%- endif %}
+{%- endmacro %}
+
+{# The value an operation returns, in its `Task<Result<_, ApiError>>`. -#}
+{% macro value_type(op) -%}
+{% set response = response_type(op) -%}
+{% if op.response_is_event_stream -%}
+EventStream<{{ event_type(op) or "SseEvent" }}>
+{%- elif op.response_is_binary | default(false) -%}
+BinaryResponse
+{%- elif op.response_is_text | default(false) -%}
+string
+{%- elif response and op.response_may_be_empty | default(false) and op.pagination is not defined -%}
+{{ response }} option
+{%- elif response -%}
+{{ response }}
+{%- else -%}
+unit
+{%- endif %}
+{%- endmacro %}
+
+{# The type of a JSON response body, empty without one. -#}
+{% macro response_type(op) -%}
+{% if op.response_body_schema_name is defined -%}
+{{ op.response_body_schema_name | to_upper_camel_case }}{% if op.response_body_is_list | default(false) %} list{% endif %}
+{%- elif op.response_body_json_type is defined -%}
+{{ typed(op.response_body_json_type, op.response_body_union | to_upper_camel_case if op.response_body_union else "") }}
+{%- endif %}
+{%- endmacro %}
+
+{# An F# string literal. -#}
+{% macro str(text) %}{{ text | tojson }}{% endmacro %}

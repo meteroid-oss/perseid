@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Generated: the mock client and a test of each operation the tests can call. -->
+    <Compile Include="PerseidMock.fs" Condition="Exists('PerseidMock.fs')" />
+    <Compile Include="*OperationsTests.fs" />
+    <!-- Generated from the Arazzo files of `workflows` in perseid.toml. -->
+    <Compile Include="ArazzoWorkflowsTests.fs" Condition="Exists('ArazzoWorkflowsTests.fs')" />
+    <!-- Generated with `round_trips = true` in perseid.toml. Add your own tests above it. -->
+    <Compile Include="RoundTripsTests.fs" Condition="Exists('RoundTripsTests.fs')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../@@PACKAGE_NAME@@/@@PACKAGE_NAME@@.fsproj" />
+  </ItemGroup>
+</Project>
