@@ -85,6 +85,7 @@ impl Api {
         );
         errors.extend(type_errors);
         types::untag_unions_with_non_object_variants(&mut types);
+        types::splice_nested_tagged_unions(&mut types);
         // Before the unions are resolved, so that their rules do not rely on `writeOnly` fields
         // responses lack, nor on `readOnly` ones requests lack.
         let (requests, responses) = resources::request_and_response_roots(&resources);
@@ -243,8 +244,11 @@ impl Api {
         types::leave_shared_fields_to_variants(&mut self.types);
     }
 
-    pub(crate) fn inline_flattened_fields(&mut self, strict: bool) -> anyhow::Result<()> {
-        types::inline_flattened_fields(&mut self.types, strict)
+    pub(crate) fn inline_flattened_fields(
+        &mut self,
+        embedding: types::Embedding,
+    ) -> anyhow::Result<()> {
+        types::inline_flattened_fields(&mut self.types, embedding)
     }
 
     /// Types string-alias bodies and parameters as plain strings, for SDKs without named aliases.
