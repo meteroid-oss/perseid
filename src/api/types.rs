@@ -168,6 +168,98 @@ pub(crate) fn untag_unions_with_non_object_variants(types: &mut Types) {
     }
 }
 
+/// Replaces each variant of a tagged union that is itself a union tagged by the same property,
+/// and that no `mapping` tags, by the variants of that union. Tagged by its schema name, a value
+/// whose discriminator is the tag of one of its variants would never decode: OpenAI's
+/// `InputItem` lists `EasyInputMessage` next to `Item`, the union of every item type. The
+/// variants that end up sharing a tag are told apart by shape, like any others: a spliced variant
+/// named by a tag the union already has is named by its schema instead, whose constant gives its
+/// tag back (see [`declared_tag`]).
+pub(crate) fn splice_nested_tagged_unions(types: &mut Types) {
+    /// The variants of `name` when it is a union tagged by `field` that has no shared fields.
+    fn nested<'a>(types: &'a Types, name: &str, field: &str) -> Option<&'a [SimpleVariant]> {
+        match types.get(name).map(|t| &t.data) {
+            Some(TypeData::StructEnum {
+                discriminator_field,
+                repr: StructEnumRepr::InternallyTagged { variants },
+                fields,
+            }) if discriminator_field == field && fields.is_empty() => Some(variants),
+            _ => None,
+        }
+    }
+    fn splice(
+        types: &Types,
+        field: &str,
+        variants: &[SimpleVariant],
+        seen: &mut Vec<String>,
+        out: &mut Vec<SimpleVariant>,
+    ) {
+        for variant in variants {
+            if let EnumVariantType::Ref {
+                schema_ref: Some(target),
+                inner: None,
+            } = &variant.content
+                && variant.name == *target
+                && !seen.contains(target)
+                && let Some(inner) = nested(types, target, field)
+            {
+                seen.push(target.clone());
+                splice(types, field, inner, seen, out);
+                seen.pop();
+            } else if !out.contains(variant) {
+                let taken = |name: &str| out.iter().any(|v| v.name == name);
+                if !taken(&variant.name) {
+                    out.push(variant.clone());
+                    continue;
+                }
+                let renamed = match &variant.content {
+                    EnumVariantType::Ref {
+                        schema_ref: Some(target),
+                        ..
+                    } if !taken(target)
+                        && declared_tag(types, target, field, target) == Some(&variant.name) =>
+                    {
+                        Some(SimpleVariant {
+                            name: target.clone(),
+                            content: variant.content.clone(),
+                        })
+                    }
+                    _ => None,
+                };
+                match renamed {
+                    Some(renamed) if !out.contains(&renamed) => out.push(renamed),
+                    Some(_) => {}
+                    None => tracing::warn!(
+                        "a nested union's variant tagged `{}` is dropped: the union has one \
+                         tagged so already",
+                        variant.name
+                    ),
+                }
+            }
+        }
+    }
+    let snapshot = types.clone();
+    for (name, ty) in types.iter_mut() {
+        let TypeData::StructEnum {
+            discriminator_field,
+            repr: StructEnumRepr::InternallyTagged { variants },
+            ..
+        } = &mut ty.data
+        else {
+            continue;
+        };
+        let mut spliced = Vec::new();
+        splice(
+            &snapshot,
+            discriminator_field,
+            variants,
+            &mut vec![name.clone()],
+            &mut spliced,
+        );
+        *variants = spliced;
+    }
+}
+
 /// Declares the inline object variants of the tagged unions as structs of their own, named
 /// `{Union}{Variant}Variant`, which the variants then reference like any other schema. Go has no
 /// anonymous variant types, and hoists them as openai-go does. The struct of an internally
@@ -853,15 +945,30 @@ pub(crate) fn settle_object_unions(types: &mut Types, best_match: bool) -> (usiz
     counts
 }
 
-/// Replaces the embedded `allOf` parts of every struct by their fields. `strict` targets cannot
-/// flatten a nested object when (de)serializing, so a part that is not an object fails; the others
-/// keep it embedded.
-pub(crate) fn inline_flattened_fields(types: &mut Types, strict: bool) -> anyhow::Result<()> {
+/// How a target embeds the `allOf` parts of a struct.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Embedding {
+    /// Every part is inlined: the target cannot flatten a nested value when (de)serializing,
+    /// so a part that is neither an object nor a union of objects fails.
+    Strict,
+    /// Object parts are inlined; any other part stays embedded.
+    Lenient,
+    /// Object parts stay embedded, which the target extends; only unions of objects, which it
+    /// cannot extend, are inlined.
+    UnionsOnly,
+}
+
+/// Replaces the embedded `allOf` parts of every struct by their fields, as `embedding` says. A
+/// union of objects becomes the fields of all its variants.
+pub(crate) fn inline_flattened_fields(
+    types: &mut Types,
+    embedding: Embedding,
+) -> anyhow::Result<()> {
     let snapshot = types.clone();
     for (name, ty) in types.iter_mut() {
         let flat = |fields: &mut Vec<Field>| -> anyhow::Result<()> {
             if fields.iter().any(|f| f.flatten) {
-                *fields = flattened(&snapshot, name, fields, strict, &mut BTreeSet::new())?;
+                *fields = flattened(&snapshot, name, fields, embedding, &mut BTreeSet::new())?;
             }
             Ok(())
         };
@@ -871,7 +978,7 @@ pub(crate) fn inline_flattened_fields(types: &mut Types, strict: bool) -> anyhow
                 additional_properties,
             } => {
                 // Inlined parts bring their `additionalProperties`, unless the owner has its own.
-                if additional_properties.is_none() {
+                if additional_properties.is_none() && embedding != Embedding::UnionsOnly {
                     *additional_properties =
                         inherited_additional_properties(&snapshot, fields, &mut BTreeSet::new());
                 }
@@ -898,7 +1005,7 @@ fn flattened<'a>(
     types: &'a Types,
     owner: &str,
     fields: &'a [Field],
-    strict: bool,
+    embedding: Embedding,
     seen: &mut BTreeSet<&'a str>,
 ) -> anyhow::Result<Vec<Field>> {
     let mut out: Vec<Field> = Vec::new();
@@ -910,26 +1017,131 @@ fn flattened<'a>(
             }
             continue;
         }
-        let part = field.r#type.referenced_schema().unwrap_or_default();
-        let Some(TypeData::Struct { fields: inner, .. }) = types.get(part).map(|t| &t.data) else {
-            if strict {
-                bail!(
-                    "schema `{owner}`: its `allOf` part `{part}` is not an object, which this target cannot embed"
-                );
+        let inherited = match embedded_part(types, &field.r#type) {
+            Some(EmbeddedPart::Object(part, inner)) if embedding != Embedding::UnionsOnly => {
+                if !seen.insert(part) {
+                    continue;
+                }
+                flattened(types, owner, inner, embedding, seen)?
             }
-            out.push(field.clone());
-            continue;
+            Some(EmbeddedPart::Union(variants)) => {
+                tracing::warn!(
+                    "schema `{owner}`: its `allOf` part `{}` is a union of objects, embedded as \
+                     the fields of all its variants: those not in every variant are optional",
+                    part_name(&field.r#type)
+                );
+                let mut each = Vec::new();
+                for (part, inner) in variants {
+                    let mut seen = seen.clone();
+                    seen.insert(part);
+                    each.push(flattened(types, owner, inner, embedding, &mut seen)?);
+                }
+                merged_variant_fields(each)
+            }
+            None if embedding == Embedding::Strict => bail!(
+                "schema `{owner}`: its `allOf` part `{}` is not an object, which this target \
+                 cannot embed",
+                part_name(&field.r#type)
+            ),
+            _ => {
+                out.push(field.clone());
+                continue;
+            }
         };
-        if !seen.insert(part) {
-            continue;
-        }
-        for inherited in flattened(types, owner, inner, strict, seen)? {
+        for inherited in inherited {
             if !out.iter().any(|f| f.name == inherited.name) {
                 out.push(inherited);
             }
         }
     }
     Ok(out)
+}
+
+/// What an embedded `allOf` part stands for, through the aliases that lead to it.
+enum EmbeddedPart<'a> {
+    /// An object: the struct's name and fields.
+    Object(&'a str, &'a [Field]),
+    /// A union whose variants are all objects, such as a `oneOf` of two references.
+    Union(Vec<(&'a str, &'a [Field])>),
+}
+
+fn embedded_part<'a>(types: &'a Types, ty: &'a FieldType) -> Option<EmbeddedPart<'a>> {
+    fn resolve<'a>(types: &'a Types, ty: &'a FieldType, depth: usize) -> Option<EmbeddedPart<'a>> {
+        if depth > 16 {
+            return None;
+        }
+        match ty {
+            FieldType::SchemaRef { name, .. } => match &types.get(name)?.data {
+                TypeData::Struct { fields, .. } => Some(EmbeddedPart::Object(name, fields)),
+                TypeData::Alias { target } => resolve(types, target, depth + 1),
+                _ => None,
+            },
+            FieldType::Union { variants, .. } => {
+                let mut objects = Vec::new();
+                for variant in variants {
+                    match resolve(types, &variant.r#type, depth + 1)? {
+                        EmbeddedPart::Object(name, fields) => objects.push((name, fields)),
+                        EmbeddedPart::Union(nested) => objects.extend(nested),
+                    }
+                }
+                (!objects.is_empty()).then_some(EmbeddedPart::Union(objects))
+            }
+            _ => None,
+        }
+    }
+    resolve(types, ty, 0)
+}
+
+/// The name of an embedded part for messages: its schema, else what it was inlined into.
+fn part_name(ty: &FieldType) -> Cow<'_, str> {
+    match ty.referenced_schema() {
+        Some(name) => name.into(),
+        None => match ty {
+            FieldType::Union { variants, .. } => variants
+                .iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>()
+                .join(" | ")
+                .into(),
+            _ => "an inline schema".into(),
+        },
+    }
+}
+
+/// The fields of union variants as one object: a field stays required only when every variant
+/// requires it, and becomes untyped JSON when the variants disagree on its type.
+fn merged_variant_fields(variants: Vec<Vec<Field>>) -> Vec<Field> {
+    let count = variants.len();
+    let mut merged: Vec<(Field, usize)> = Vec::new();
+    for fields in variants {
+        for field in fields {
+            match merged.iter_mut().find(|(f, _)| f.name == field.name) {
+                Some((known, seen_in)) => {
+                    *seen_in += 1;
+                    known.required &= field.required;
+                    known.nullable |= field.nullable;
+                    if known.r#type != field.r#type {
+                        known.r#type = FieldType::JsonObject;
+                        known.constant = None;
+                        known.literal = None;
+                    } else if known.constant != field.constant {
+                        known.constant = None;
+                        known.literal = None;
+                    }
+                }
+                None => merged.push((field, 1)),
+            }
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(mut field, seen_in)| {
+            if seen_in < count {
+                field.required = false;
+            }
+            field
+        })
+        .collect()
 }
 
 /// The `additionalProperties` type of the first embedded part of `fields` declaring one.
@@ -4787,6 +4999,137 @@ mod tests {
     }
 
     #[test]
+    fn a_union_part_is_inlined_as_the_fields_of_all_its_variants() {
+        // OpenAI's tool audio: `allOf` over a `oneOf` of a URL and a file, plus a tag.
+        let tagged = |key: &str| {
+            json!({"type": "object", "required": ["type", key], "properties": {
+                "type": {"type": "string", "const": "input_audio"},
+                key: {"type": "string"},
+                "format": {"type": "string"}
+            }})
+        };
+        let mut types = types_from(json!({
+            "AudioUrl": tagged("audio_url"),
+            "AudioFile": tagged("file_id"),
+            "Audio": {"oneOf": [
+                {"$ref": "#/components/schemas/AudioUrl"},
+                {"$ref": "#/components/schemas/AudioFile"}
+            ]},
+            "ToolAudio": {
+                "allOf": [{"$ref": "#/components/schemas/Audio"}],
+                "type": "object",
+                "required": ["type"],
+                "properties": {"type": {"type": "string", "const": "input_audio"}}
+            }
+        }));
+        let fields = |types: &Types| -> Vec<(String, bool, bool)> {
+            let TypeData::Struct { fields, .. } = &types["ToolAudio"].data else {
+                panic!("not a struct");
+            };
+            fields
+                .iter()
+                .map(|f| (f.name.clone(), f.required, f.flatten))
+                .collect()
+        };
+        for embedding in [Embedding::Strict, Embedding::Lenient, Embedding::UnionsOnly] {
+            let mut types = types.clone();
+            inline_flattened_fields(&mut types, embedding).unwrap();
+            assert_eq!(
+                fields(&types),
+                [
+                    ("audio_url".to_owned(), false, false),
+                    ("format".to_owned(), false, false),
+                    // Required by the struct itself, as by every variant.
+                    ("type".to_owned(), true, false),
+                    ("file_id".to_owned(), false, false),
+                ],
+                "{embedding:?}"
+            );
+        }
+        // A part that is neither fails only where every part must be inlined.
+        types.insert(
+            "Audio".into(),
+            Type::from_schema("Audio".into(), schema(json!({"type": "string"}))).unwrap(),
+        );
+        let error = inline_flattened_fields(&mut types.clone(), Embedding::Strict).unwrap_err();
+        assert!(
+            error.to_string().contains("part `Audio` is not an object"),
+            "{error}"
+        );
+        inline_flattened_fields(&mut types, Embedding::UnionsOnly).unwrap();
+        assert_eq!(
+            fields(&types)[0],
+            ("__flatten_audio".to_owned(), true, true)
+        );
+    }
+
+    #[test]
+    fn a_nested_tagged_union_is_spliced_into_the_union_that_lists_it() {
+        let message = |extra: &str| {
+            json!({"type": "object", "required": ["type", extra], "properties": {
+                "type": {"type": "string", "const": "message"},
+                extra: {"type": "string"}
+            }})
+        };
+        let tagged = |members: &[&str]| {
+            json!({
+                "oneOf": members
+                    .iter()
+                    .map(|m| json!({"$ref": format!("#/components/schemas/{m}")}))
+                    .collect::<Vec<_>>(),
+                "discriminator": {"propertyName": "type", "mapping": {
+                    "message": format!("#/components/schemas/{}", members[0])
+                }}
+            })
+        };
+        let mut types = types_from(json!({
+            "EasyMessage": message("text"),
+            "Message": message("content"),
+            "Call": {"type": "object", "required": ["type"], "properties": {
+                "type": {"type": "string", "const": "call"}
+            }},
+            "Item": tagged(&["Message", "Call"]),
+            "InputItem": tagged(&["EasyMessage", "Item"])
+        }));
+        splice_nested_tagged_unions(&mut types);
+        let variants = |name: &str| -> Vec<(String, Option<String>)> {
+            let TypeData::StructEnum {
+                repr: StructEnumRepr::InternallyTagged { variants },
+                ..
+            } = &types[name].data
+            else {
+                panic!("{name} is not a tagged union");
+            };
+            variants
+                .iter()
+                .map(|v| match &v.content {
+                    EnumVariantType::Ref { schema_ref, .. } => (v.name.clone(), schema_ref.clone()),
+                    EnumVariantType::Struct { .. } => (v.name.clone(), None),
+                })
+                .collect()
+        };
+        let pair = |name: &str, target: &str| (name.to_owned(), Some(target.to_owned()));
+        // `Message` is tagged `message` as `EasyMessage` is, so it is named by its schema, whose
+        // constant gives the tag back.
+        assert_eq!(
+            variants("InputItem"),
+            [
+                pair("message", "EasyMessage"),
+                pair("Message", "Message"),
+                pair("Call", "Call")
+            ]
+        );
+        assert_eq!(
+            declared_tag(&types, "Message", "type", "Message"),
+            Some("message")
+        );
+        assert_eq!(
+            variants("Item"),
+            [pair("message", "Message"), pair("Call", "Call")]
+        );
+    }
+
+    #[test]
     fn flattened_parts_are_inlined_and_own_fields_win() {
         let object = |props: serde_json::Value| {
             schema(json!({"type": "object", "required": ["id"], "properties": props}))
@@ -4808,7 +5151,7 @@ mod tests {
         ] {
             types.insert(name.into(), Type::from_schema(name.into(), schema).unwrap());
         }
-        inline_flattened_fields(&mut types, true).unwrap();
+        inline_flattened_fields(&mut types, Embedding::Strict).unwrap();
         let TypeData::Struct { fields, .. } = &types["Composed"].data else {
             panic!("not a struct");
         };

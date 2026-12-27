@@ -11,7 +11,7 @@ use crate::{
     api::{
         Api, Resource, Types,
         resources::request_and_response_roots,
-        types::{self, EnumVariantType, StructEnumRepr, Type, TypeData},
+        types::{self, Embedding, EnumVariantType, StructEnumRepr, Type, TypeData},
     },
     postprocessing::Postprocessor,
     template,
@@ -184,9 +184,11 @@ pub(crate) fn for_language(
     if matches!(language, "java" | "cs") {
         api.inline_string_alias_bodies()?;
     }
-    if matches!(language, "cs" | "go" | "rs" | "py") {
-        api.inline_flattened_fields(language != "py")?;
-    }
+    api.inline_flattened_fields(match language {
+        "cs" | "go" | "rs" => Embedding::Strict,
+        "py" => Embedding::Lenient,
+        _ => Embedding::UnionsOnly,
+    })?;
     Ok(())
 }
 
