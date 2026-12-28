@@ -317,8 +317,9 @@ declared that property as `discriminator`.
 - An `allOf` of such a union and objects gives every variant the objects' fields.
 - A `oneOf` of one untagged object is that object.
 - An `allOf` of a union without tags and objects is a union too: `Payment`, a `Method` with an
-  `amount`, is a `PaymentCard` or a `PaymentTransfer`, each with the `amount`. Two such unions in
-  one `allOf`, or a union with a variant that is no object, are an error naming the schema.
+  `amount`, is a `PaymentCard` or a `PaymentTransfer`, each with the `amount`. A `null` variant
+  is left out. Two such unions in one `allOf`, or a union with another variant that is no object,
+  are an error naming the schema.
 
 Other `oneOf`/`anyOf` of several objects without a `discriminator`, such as Stripe's
 `Charge.customer: string | Customer | DeletedCustomer`, are typed when their schemas tell the

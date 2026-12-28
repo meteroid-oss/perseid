@@ -538,7 +538,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/InputItem'}
         payment: {$ref: '#/components/schemas/Payment'}
-    # An allOf of an untagged union, one variant of which has a base, and of an object.
+    # An allOf of a nullable untagged union, one variant of which has a base, and of an object.
     Account:
       type: object
       required: [account_id]
@@ -562,6 +562,7 @@ components:
       oneOf:
         - {$ref: '#/components/schemas/CardMethod'}
         - {$ref: '#/components/schemas/TransferMethod'}
+        - {type: 'null'}
     Payment:
       description: A payment by either method.
       allOf: [{$ref: '#/components/schemas/PaymentMethod'}]
