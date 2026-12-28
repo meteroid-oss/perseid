@@ -242,4 +242,14 @@ public class UnionsTests
         AssertJson("""{"text":"t"}""", server.Bodies[0]);
         AssertJson("""{"score":0.5}""", server.Bodies[1]);
     }
+
+    [Theory]
+    [InlineData("""{"latest":null}""", false)]
+    [InlineData("""{"latest":{"score":2}}""", true)]
+    public void ReferencesToNullableUnionsTakeNull(string json, bool present)
+    {
+        var history = JsonSerializer.Deserialize(json, Context.GradeHistory)!;
+        Assert.Equal(present, history.Latest is not null);
+        AssertJson(json, JsonSerializer.Serialize(history, Context.GradeHistory));
+    }
 }

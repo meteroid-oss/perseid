@@ -11,7 +11,7 @@ use unions_sdk::{
     },
     models::{
         CreateGradeRequest, CreateTranscriptionRequest, CreateTranscriptionResponse, GradeByScore,
-        GradeByText, Include, ModelIds,
+        GradeByText, GradeHistory, Include, ModelIds,
     },
 };
 
@@ -75,6 +75,18 @@ fn a_union_request_body_encodes_as_its_variant() {
     assert_eq!(serde_json::to_value(&text).unwrap(), serde_json::json!({"text": "t"}));
     let score = CreateGradeRequest::from(GradeByScore::new(0.5));
     assert_eq!(serde_json::to_value(&score).unwrap(), serde_json::json!({"score": 0.5}));
+}
+
+#[test]
+fn a_reference_to_a_nullable_union_takes_null() {
+    for (json, is_some) in [
+        (serde_json::json!({"latest": null}), false),
+        (serde_json::json!({"latest": {"score": 2.0}}), true),
+    ] {
+        let history: GradeHistory = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(history.latest.is_some(), is_some);
+        assert_eq!(serde_json::to_value(&history).unwrap(), json);
+    }
 }
 
 #[tokio::test]

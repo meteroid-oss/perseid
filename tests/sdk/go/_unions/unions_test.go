@@ -176,6 +176,12 @@ func TestUnionBodiesAreTyped(t *testing.T) {
 	if grade.Result == nil || grade.Result.OfGradeByScore == nil {
 		t.Errorf("%+v", grade)
 	}
+	if none := roundTrip[GradeHistory](t, `{"latest":null}`); none.Latest != nil {
+		t.Errorf("%+v", none)
+	}
+	if some := roundTrip[GradeHistory](t, `{"latest":{"score":2}}`); some.Latest.OfGradeByScore == nil {
+		t.Errorf("%+v", some)
+	}
 }
 
 func TestInlineVariantsOfTaggedUnionsAreHoisted(t *testing.T) {
