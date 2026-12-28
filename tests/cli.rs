@@ -6020,3 +6020,51 @@ fn rust_union_variants_of_one_type_through_an_alias_convert_into_neither() {
     let event = fs::read_to_string(dir.path().join("rust/src/models/event.rs")).unwrap();
     assert!(!event.contains("impl From<"), "{event}");
 }
+
+#[test]
+fn all_of_parts_no_sdk_can_embed_are_errors_in_every_language() {
+    let spec = |parts: serde_json::Value| {
+        let object = |field: &str| json!({"type": "object", "required": [field], "properties": {field: {"type": "string"}}});
+        let one_of = |variants: serde_json::Value| json!({ "oneOf": variants });
+        let content = json!({"application/json": {"schema": {"$ref": "#/components/schemas/Mix"}}});
+        json!({
+            "openapi": "3.1.0",
+            "info": {"title": "Mixes", "version": "1"},
+            "servers": [{"url": "https://api.example.com"}],
+            "paths": {"/mixes": {"post": {
+                "operationId": "createMix",
+                "requestBody": {"required": true, "content": content},
+                "responses": {"204": {"description": "ok"}}
+            }}},
+            "components": {"schemas": {
+                "A": object("a"),
+                "B": object("b"),
+                "First": one_of(json!([{"$ref": "#/components/schemas/A"}, {"$ref": "#/components/schemas/B"}])),
+                "Second": one_of(json!([object("c"), object("d")])),
+                "Scalar": one_of(json!([{"type": "string"}, {"$ref": "#/components/schemas/A"}])),
+                "Mix": {"allOf": parts, "type": "object", "properties": {"note": {"type": "string"}}}
+            }}
+        })
+    };
+    let part = |name: &str| json!({"$ref": format!("#/components/schemas/{name}")});
+    for parts in [
+        json!([part("First"), part("Second")]),
+        json!([part("Scalar")]),
+    ] {
+        let dir = project_from("petstore.yaml", &LANGUAGES);
+        fs::write(
+            dir.path().join("openapi.yaml"),
+            spec(parts.clone()).to_string(),
+        )
+        .unwrap();
+        for language in LANGUAGES {
+            let args = ["generate", language, "--no-format", "--out", "sdks"];
+            let (ok, out) = perseid(dir.path(), &args);
+            assert!(!ok, "{language} {parts}: {out}");
+            assert!(
+                out.contains("schema `Mix`: its `allOf` part"),
+                "{language} {parts}: {out}"
+            );
+        }
+    }
+}

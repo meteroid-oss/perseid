@@ -184,6 +184,9 @@ pub(crate) fn for_language(
     if matches!(language, "java" | "cs") {
         api.inline_string_alias_bodies()?;
     }
+    if language != "rs" {
+        types::ensure_embeddable(&api.types)?;
+    }
     if matches!(language, "cs" | "go" | "rs" | "py") {
         api.inline_flattened_fields(language != "py")?;
     }
