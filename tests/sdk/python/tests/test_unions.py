@@ -156,6 +156,12 @@ class UnionBodyTest(unittest.TestCase):
             api.grades.create(models.GradeByText(text="ok", reference="ok"))
             self.assertEqual(server.sent, {"text": "ok", "reference": "ok"})
 
+    def test_a_reference_to_a_nullable_union_takes_null(self) -> None:
+        for value, latest in ((None, None), ({"score": 2.0}, models.GradeByScore(score=2.0))):
+            history = models.GradeHistory.from_dict({"latest": value})
+            self.assertEqual(history.latest, latest)
+            self.assertEqual(history.to_dict(), {"latest": value})
+
 
 class RequiredOnlyTest(unittest.TestCase):
     def test_required_only_alternatives_leave_a_model(self) -> None:

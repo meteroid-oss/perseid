@@ -15,6 +15,7 @@ import com.unionssdk.models.CreateCompletionRequest;
 import com.unionssdk.models.CreateTranscriptionRequest;
 import com.unionssdk.models.GradeByScore;
 import com.unionssdk.models.GradeByText;
+import com.unionssdk.models.GradeHistory;
 import com.unionssdk.models.ImageRef;
 import com.unionssdk.models.Include;
 import com.unionssdk.models.ModelIds;
@@ -294,5 +295,14 @@ class UnionsTest {
         assertEquals(2, bodies.size());
         assertJson("{\"text\":\"t\"}", bodies.get(0));
         assertJson("{\"score\":0.5}", bodies.get(1));
+    }
+
+    @Test
+    void referencesToNullableUnionsTakeNull() throws IOException {
+        for (String json : List.of("{\"latest\":null}", "{\"latest\":{\"score\":2.0}}")) {
+            GradeHistory history = GradeHistory.fromJson(json);
+            assertEquals(json.contains("score"), history.latest().isPresent());
+            assertJson(json, history.toJson());
+        }
     }
 }

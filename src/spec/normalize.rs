@@ -2097,7 +2097,7 @@ fn nullable_references(doc: &mut Value) {
             }
             *schema = inner;
             nullable.insert(format!("{SCHEMA_PREFIX}{name}"));
-        } else if drop_null_type(schema) {
+        } else if drop_null_type(schema) || drop_null_variant(schema) {
             nullable.insert(format!("{SCHEMA_PREFIX}{name}"));
         }
     }
@@ -2146,6 +2146,20 @@ fn nullable_references(doc: &mut Value) {
             }
         }
     });
+}
+
+/// Drops `{type: null}` from a union of several other variants, returning whether it was one.
+fn drop_null_variant(schema: &mut Value) -> bool {
+    ["oneOf", "anyOf"].iter().any(|key| {
+        let Some(Value::Array(variants)) = schema.get_mut(*key) else {
+            return false;
+        };
+        let nullable = variants.iter().any(is_null_schema) && !variants.iter().all(is_null_schema);
+        if nullable {
+            variants.retain(|v| !is_null_schema(v));
+        }
+        nullable
+    })
 }
 
 /// Turns `type: [X, "null"]` into `type: X`, returning whether `null` was allowed.
@@ -3619,14 +3633,24 @@ mod tests {
             "Name": { "oneOf": [{ "type": "string" }, { "type": "null" }], "description": "n" },
             "Obj": { "type": ["object", "null"], "properties": { "a": { "type": "string" } } },
             "Alias": { "$ref": "#/components/schemas/Count" },
+            "Either": { "oneOf": [
+                { "$ref": "#/components/schemas/Obj" },
+                { "type": "boolean" },
+                { "type": "null" }
+            ] },
             "Thing": { "type": "object", "properties": {
                 "count": { "$ref": "#/components/schemas/Count", "description": "c" },
                 "name": { "$ref": "#/components/schemas/Name" },
                 "objs": { "type": "array", "items": { "$ref": "#/components/schemas/Obj" } },
-                "alias": { "$ref": "#/components/schemas/Alias" }
+                "alias": { "$ref": "#/components/schemas/Alias" },
+                "either": { "$ref": "#/components/schemas/Either" }
             } }
         }));
         assert_eq!(s["Count"], json!({ "type": "integer" }));
+        assert_eq!(
+            s["Either"]["oneOf"],
+            json!([{ "$ref": "#/components/schemas/Obj" }, { "type": "boolean" }])
+        );
         assert_eq!(s["Name"], json!({ "type": "string", "description": "n" }));
         assert_eq!(s["Obj"]["type"], "object");
         let nullable =
@@ -3637,6 +3661,7 @@ mod tests {
         assert_eq!(thing["name"]["oneOf"], nullable("Name"));
         assert_eq!(thing["objs"]["items"]["oneOf"], nullable("Obj"));
         assert_eq!(thing["alias"]["oneOf"], nullable("Alias"));
+        assert_eq!(thing["either"]["oneOf"], nullable("Either"));
     }
 
     fn schemas_of(doc: Value) -> Value {

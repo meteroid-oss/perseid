@@ -589,11 +589,23 @@ components:
       properties:
         score: {type: number}
         threshold: {type: number}
+    # A nullable union referenced by a required property.
+    GradeHistory:
+      type: object
+      required: [latest]
+      properties:
+        latest: {$ref: '#/components/schemas/NullableGrade'}
+    NullableGrade:
+      oneOf:
+        - {$ref: '#/components/schemas/GradeByText'}
+        - {$ref: '#/components/schemas/GradeByScore'}
+        - {type: 'null'}
     Grade:
       type: object
       required: [id]
       properties:
         id: {type: string}
+        history: {$ref: '#/components/schemas/GradeHistory'}
         result:
           oneOf:
             - {$ref: '#/components/schemas/GradeByText'}

@@ -224,6 +224,14 @@ describe("generated unions", () => {
     assert.deepEqual(plain(result.segments), verbose.segments);
   });
 
+  it("takes null for a reference to a nullable union", () => {
+    for (const history of [{ latest: null }, { latest: { score: 2 } }]) {
+      const parsed = sdk.GradeHistorySerializer.parse(history);
+      assert.deepEqual(plain(parsed), history);
+      assert.deepEqual(plain(sdk.GradeHistorySerializer.serialize(parsed)), history);
+    }
+  });
+
   it("sends a union request body", async () => {
     const { api, calls } = client({ id: "g1", result: { score: 0.5 } });
     const grade = await method(api.grades, "create")({ score: 0.5, threshold: 0.2 });
