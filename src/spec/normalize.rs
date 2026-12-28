@@ -1949,7 +1949,8 @@ impl Promoter {
         Some(variants.collect())
     }
 
-    /// The variants of an untagged union of objects, those of nested ones included.
+    /// The variants of an untagged union of objects, those of nested ones included. `null` is left
+    /// out: composed with objects, the union is one.
     fn object_variants(&self, union: &Value, depth: usize) -> Option<Vec<Value>> {
         let union = match union.get("$ref").and_then(Value::as_str) {
             Some(target) => self.schemas.get(target.strip_prefix(SCHEMA_PREFIX)?)?,
@@ -1957,10 +1958,7 @@ impl Promoter {
         };
         let key = plain_union_key(union.as_object()?)?;
         let mut variants = Vec::new();
-        for variant in union[key].as_array()? {
-            if is_null_schema(variant) {
-                return None;
-            }
+        for variant in union[key].as_array()?.iter().filter(|v| !is_null_schema(v)) {
             match is_object(variant, &self.schemas, &mut Vec::new()) {
                 Some(()) => variants.push(variant.clone()),
                 None if depth < 8 => variants.extend(self.object_variants(variant, depth + 1)?),
@@ -3404,7 +3402,8 @@ mod tests {
             "Transfer": object("iban"),
             "Method": { "oneOf": [
                 { "$ref": "#/components/schemas/Card" },
-                { "$ref": "#/components/schemas/Transfer" }
+                { "$ref": "#/components/schemas/Transfer" },
+                { "type": "null" }
             ] },
             "Payment": {
                 "description": "d",
