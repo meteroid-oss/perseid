@@ -1,7 +1,7 @@
 //! Runs against the SDK generated from tests/sdk/rust/tags/openapi.yaml (see tests/sdk/run.sh):
 //! union variants sharing a tag.
 use serde_json::{json, Value};
-use tags::models::{AssistantTurn, Conversation, SimpleTurn, Turn, UserTurn};
+use tags::models::{AssistantTurn, Conversation, SimpleTurn, ToolTurnPartsItem, Turn, UserTurn};
 
 fn turn(value: Value) -> Turn {
     serde_json::from_value(value).unwrap()
@@ -38,7 +38,20 @@ fn shared_tags_round_trip() {
         {"type": "message", "role": "user", "parts": ["a"]},
         {"type": "message", "id": "m1", "parts": []},
         {"type": "tool", "output": "42"},
+        {"type": "tool", "output": "42", "parts": [
+            {"type": "text", "text": "t"}, {"type": "audio", "url": "u"}, {"type": "audio", "file_id": "f"},
+        ]},
     ]});
     let conversation: Conversation = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(&conversation).unwrap(), value);
+}
+
+#[test]
+fn a_wrapped_union_keeps_what_each_variant_requires() {
+    let part = |value| serde_json::from_value::<ToolTurnPartsItem>(value);
+    let url = part(json!({"type": "audio", "url": "u"})).unwrap();
+    assert!(matches!(url, ToolTurnPartsItem::Audio(ref a) if a.url == "u"));
+    let file = part(json!({"type": "audio", "file_id": "f"})).unwrap();
+    assert!(matches!(file, ToolTurnPartsItem::AudioFilePart(ref a) if a.file_id == "f"));
+    assert!(part(json!({"type": "audio"})).is_err());
 }

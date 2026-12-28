@@ -54,7 +54,8 @@ func TestASharedTagDecodesAsTheVariantTheDataFitsBest(t *testing.T) {
 
 func TestSharedTagsRoundTrip(t *testing.T) {
 	in := `{"turns":[{"type":"message","content":"hi"},{"type":"message","role":"user","parts":["a"]},` +
-		`{"type":"message","id":"m1","parts":[]},{"type":"tool","output":"42"}]}`
+		`{"type":"message","id":"m1","parts":[]},{"type":"tool","output":"42"},` +
+		`{"type":"tool","output":"42","parts":[{"type":"text","text":"t"},{"type":"audio","url":"u"},{"type":"audio","file_id":"f"}]}]}`
 	var conversation Conversation
 	if err := json.Unmarshal([]byte(in), &conversation); err != nil {
 		t.Fatal(err)
@@ -68,5 +69,18 @@ func TestSharedTagsRoundTrip(t *testing.T) {
 	_ = json.Unmarshal([]byte(in), &want)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %s, want %s", out, in)
+	}
+}
+
+func TestAWrappedUnionKeepsWhatEachVariantRequires(t *testing.T) {
+	var url, file, neither ToolTurnPartsItem
+	if err := json.Unmarshal([]byte(`{"type":"audio","url":"u"}`), &url); err != nil || url.Audio == nil || url.Audio.URL != "u" {
+		t.Errorf("url: %+v, %v", url, err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"audio","file_id":"f"}`), &file); err != nil || file.AudioFilePart == nil || file.AudioFilePart.FileID != "f" {
+		t.Errorf("file: %+v, %v", file, err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"audio"}`), &neither); err == nil {
+		t.Errorf("neither: %+v, want an error", neither)
 	}
 }

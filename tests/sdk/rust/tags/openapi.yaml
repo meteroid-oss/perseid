@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Tags
   version: 1.0.0
-  description: "Variants sharing a tag, as OpenAI's InputItem: three `message` variants, two of them in a nested union, and no mapping."
+  description: "Variants sharing a tag, as OpenAI's InputItem: three `message` variants, two of them in a nested union with a refined variant, and no mapping; and tool audio, one `audio` part of two shapes."
 servers:
   - url: https://api.example.com/v1
 paths:
@@ -39,7 +39,8 @@ components:
       oneOf:
         - $ref: '#/components/schemas/UserTurn'
         - $ref: '#/components/schemas/AssistantTurn'
-        - $ref: '#/components/schemas/ToolTurn'
+        - allOf: [{$ref: '#/components/schemas/ToolTurn'}]
+          not: {required: [content]}
       discriminator: {propertyName: type}
     SimpleTurn:
       type: object
@@ -71,3 +72,37 @@ components:
       properties:
         type: {type: string, enum: [tool]}
         output: {type: string}
+        parts:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/TextPart'
+              - type: object
+                allOf: [{$ref: '#/components/schemas/AudioPart'}]
+                required: [type]
+                properties:
+                  type: {type: string, const: audio}
+            discriminator: {propertyName: type}
+    TextPart:
+      type: object
+      required: [type, text]
+      properties:
+        type: {type: string, const: text}
+        text: {type: string}
+    AudioPart:
+      oneOf:
+        - $ref: '#/components/schemas/AudioUrlPart'
+        - $ref: '#/components/schemas/AudioFilePart'
+      not: {required: [url, file_id]}
+    AudioUrlPart:
+      type: object
+      required: [type, url]
+      properties:
+        type: {type: string, const: audio, description: Always `audio`., default: audio}
+        url: {type: string}
+    AudioFilePart:
+      type: object
+      required: [type, file_id]
+      properties:
+        type: {type: string, const: audio, default: audio}
+        file_id: {type: string}

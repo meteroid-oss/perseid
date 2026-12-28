@@ -231,6 +231,17 @@ describe("generated unions", () => {
     assert.deepEqual(plain(grade.result), { score: 0.5 });
   });
 
+  it("gives each variant of a union the fields an allOf adds", () => {
+    const { parse, serialize } = sdk.PaymentSerializer;
+    for (const value of [
+      { account_id: "a", card_number: "4242", country: "fr", amount: 1 },
+      { iban: "FR76", country: 33, amount: 2 },
+    ]) {
+      assert.deepEqual(plain(serialize(parse(value))), value);
+    }
+    assert.throws(() => parse({ iban: "FR76" }), /amount/);
+  });
+
   it("types a field that cannot be typed without untyping its model", () => {
     const parsed = sdk.UntypableSerializer.parse({ name: "n", mixed: "auto", count: 3 });
     assert.equal(parsed.name, "n");
