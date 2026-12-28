@@ -537,6 +537,39 @@ components:
         output:
           type: array
           items: {$ref: '#/components/schemas/InputItem'}
+        payment: {$ref: '#/components/schemas/Payment'}
+    # An allOf of a nullable untagged union, one variant of which has a base, and of an object.
+    Account:
+      type: object
+      required: [account_id]
+      properties:
+        account_id: {type: string}
+    CardMethod:
+      allOf:
+        - {$ref: '#/components/schemas/Account'}
+        - type: object
+          required: [card_number]
+          properties:
+            card_number: {type: string}
+            country: {type: string}
+    TransferMethod:
+      type: object
+      required: [iban]
+      properties:
+        iban: {type: string}
+        country: {type: integer}
+    PaymentMethod:
+      oneOf:
+        - {$ref: '#/components/schemas/CardMethod'}
+        - {$ref: '#/components/schemas/TransferMethod'}
+        - {type: 'null'}
+    Payment:
+      description: A payment by either method.
+      allOf: [{$ref: '#/components/schemas/PaymentMethod'}]
+      type: object
+      required: [amount]
+      properties:
+        amount: {type: integer}
     # Transcription-like union bodies.
     CreateTranscriptionRequest:
       type: object

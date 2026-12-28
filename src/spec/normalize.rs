@@ -1064,8 +1064,9 @@ fn explode_form_encodings(body: &mut Value) {
 
 /// `{allOf: [{$ref: X}], required: [...]}` only tightens `X`, which SDKs type as `X` itself.
 fn collapse_refinement(schema: &mut Value) {
-    const REFINEMENTS: [&str; 8] = [
+    const REFINEMENTS: [&str; 9] = [
         "allOf",
+        "not",
         "required",
         "type",
         "description",
@@ -1801,6 +1802,7 @@ impl Promoter {
 
     /// Promotes the inline object schemas nested in `schema`, named after `parent`.
     fn children(&mut self, schema: &mut Value, parent: &str) {
+        self.distribute(schema, parent);
         self.variants(schema, parent);
         if let Some(Value::Object(properties)) = schema.get_mut("properties") {
             for (property, value) in properties.iter_mut() {
@@ -1847,6 +1849,8 @@ impl Promoter {
         else {
             return;
         };
+        self.unwrap_variants(schema);
+        self.promote_nested_variants(schema, &property);
         let nested_mapping = self.flatten_nested_unions(schema, &property);
         let mapped: Vec<String> = schema
             .pointer("/discriminator/mapping")
@@ -1858,17 +1862,7 @@ impl Promoter {
             return;
         };
         let mut mapping = nested_mapping;
-        for variant in variants.iter_mut().filter(|v| v.get("$ref").is_none()) {
-            let values = self.discriminator_values(variant, &property);
-            let Some(first) = values.first() else {
-                continue;
-            };
-            let promoted = self.add(format!("{parent}_{first}_variant"), variant.take());
-            *variant = reference(&promoted);
-            for value in values {
-                mapping.push((value, format!("{SCHEMA_PREFIX}{promoted}")));
-            }
-        }
+        mapping.extend(self.promote_variants(variants, &property, parent));
         for target in variants.iter().filter_map(|v| v.get("$ref")?.as_str()) {
             let Some(name) = target.strip_prefix(SCHEMA_PREFIX) else {
                 continue;
@@ -1895,6 +1889,168 @@ impl Promoter {
             if discriminator["mapping"].get(&value).is_none() {
                 discriminator["mapping"][value] = target.into();
             }
+        }
+    }
+
+    /// Turns an `allOf` of an untagged union of objects and of objects into the union of its
+    /// variants, `{parent}{variant}`, which each get the objects' fields.
+    fn distribute(&mut self, schema: &mut Value, parent: &str) {
+        let Some(variants) = self.distributed(schema) else {
+            return;
+        };
+        let variants = variants.into_iter().map(|(label, variant)| {
+            if variant.get("$ref").is_some() {
+                return variant;
+            }
+            reference(&self.add(format!("{parent}_{label}"), variant))
+        });
+        let variants = variants.collect();
+        let Some(map) = schema.as_object_mut() else {
+            return;
+        };
+        map.retain(|key, _| PROPERTY_ANNOTATIONS.contains(&key.as_str()) || key == "title");
+        map.insert("oneOf".into(), Value::Array(variants));
+    }
+
+    /// The labelled variants of an `allOf` of one untagged union of objects and of objects. A
+    /// variant the objects add nothing to is the variant itself.
+    fn distributed(&self, schema: &Value) -> Option<Vec<(String, Value)>> {
+        let mut own = schema.as_object()?.clone();
+        let mut parts: Vec<Value> = match own.remove("allOf")? {
+            Value::Array(parts) => parts.into_iter().filter(|p| !is_annotation(p)).collect(),
+            _ => return None,
+        };
+        own.retain(|key, _| {
+            !PROPERTY_ANNOTATIONS.contains(&key.as_str()) && key != "title" && key != "not"
+        });
+        let unions: Vec<_> = parts.iter().map(|p| self.object_variants(p, 0)).collect();
+        let index = unions.iter().position(Option::is_some)?;
+        let variants = unions.into_iter().nth(index)??;
+        parts.remove(index);
+        let own = Value::Object(own);
+        if parts.is_empty() && !has_properties(&own) {
+            return None;
+        }
+        parts.push(own);
+        for part in &parts {
+            is_object(part, &self.schemas, &mut Vec::new())?;
+        }
+        let variants = variants.into_iter().enumerate().map(|(index, variant)| {
+            let label = (variant.get("$ref").and_then(Value::as_str))
+                .and_then(|r| r.strip_prefix(SCHEMA_PREFIX))
+                .or_else(|| variant.get("title")?.as_str())
+                .map_or_else(|| format!("variant{}", index + 1), str::to_owned);
+            if parts.iter().all(|part| self.implies(&variant, part)) {
+                return (label, variant);
+            }
+            let all_of: Vec<_> = std::iter::once(&variant).chain(&parts).collect();
+            (label, json!({ "type": "object", "allOf": all_of }))
+        });
+        Some(variants.collect())
+    }
+
+    /// The variants of an untagged union of objects, those of nested ones included. `null` is left
+    /// out: composed with objects, the union is one.
+    fn object_variants(&self, union: &Value, depth: usize) -> Option<Vec<Value>> {
+        let union = match union.get("$ref").and_then(Value::as_str) {
+            Some(target) => self.schemas.get(target.strip_prefix(SCHEMA_PREFIX)?)?,
+            None => union,
+        };
+        let key = plain_union_key(union.as_object()?)?;
+        let mut variants = Vec::new();
+        for variant in union[key].as_array()?.iter().filter(|v| !is_null_schema(v)) {
+            match is_object(variant, &self.schemas, &mut Vec::new()) {
+                Some(()) => variants.push(variant.clone()),
+                None if depth < 8 => variants.extend(self.object_variants(variant, depth + 1)?),
+                None => return None,
+            }
+        }
+        (variants.len() > 1).then_some(variants)
+    }
+
+    /// Whether the object `variant` already has the properties and requirements of `part`.
+    fn implies(&self, variant: &Value, part: &Value) -> bool {
+        let fields = |schema: &Value| {
+            let schema = &json!({ "allOf": [schema] });
+            let (mut fields, mut required) = (Map::new(), Vec::new());
+            let schemas = &self.schemas;
+            collect_schema_fields(schema, schemas, &mut Vec::new(), &mut fields, &mut required);
+            fields
+                .values_mut()
+                .filter_map(Value::as_object_mut)
+                .for_each(|field| {
+                    field.retain(|key, _| {
+                        key != "default" && !DOCUMENTATION.contains(&key.as_str())
+                    });
+                });
+            (fields, required)
+        };
+        let ((has, requires), (declared, required)) = (fields(variant), fields(part));
+        part.get("additionalProperties").is_none()
+            && declared
+                .iter()
+                .all(|(name, field)| has.get(name) == Some(field))
+            && required.iter().all(|name| requires.contains(name))
+    }
+
+    /// Replaces the inline variants of a discriminated union that only wrap a schema by it, and
+    /// those that are an `allOf` of an untagged union by its variants.
+    fn unwrap_variants(&self, schema: &mut Value) {
+        if let Some(Value::Array(variants)) = schema.get_mut("oneOf") {
+            *variants = std::mem::take(variants)
+                .into_iter()
+                .flat_map(|mut variant| {
+                    collapse_refinement(&mut variant);
+                    match self.distributed(&variant) {
+                        Some(variants) => variants.into_iter().map(|(_, v)| v).collect(),
+                        None => vec![variant],
+                    }
+                })
+                .collect();
+        }
+    }
+
+    /// Names the inline variants of a union discriminated by `property`, returning their tags.
+    fn promote_variants(
+        &mut self,
+        variants: &mut [Value],
+        property: &str,
+        parent: &str,
+    ) -> Vec<(String, String)> {
+        let mut mapping = Vec::new();
+        for variant in variants.iter_mut().filter(|v| v.get("$ref").is_none()) {
+            let values = self.discriminator_values(variant, property);
+            let Some(first) = values.first() else {
+                continue;
+            };
+            let promoted = self.add(format!("{parent}_{first}_variant"), variant.take());
+            *variant = reference(&promoted);
+            for value in values {
+                mapping.push((value, format!("{SCHEMA_PREFIX}{promoted}")));
+            }
+        }
+        mapping
+    }
+
+    /// Names the inline variants of the unions on the same `property` that `schema` lists, which
+    /// [`Self::flatten_nested_unions`] needs whichever union comes first in the spec.
+    fn promote_nested_variants(&mut self, schema: &Value, property: &str) {
+        let variants = schema.get("oneOf").and_then(Value::as_array);
+        for variant in variants.into_iter().flatten() {
+            let target = variant.get("$ref").and_then(Value::as_str);
+            let Some(name) = target.and_then(|r| r.strip_prefix(SCHEMA_PREFIX)) else {
+                continue;
+            };
+            let Some(mut nested) = self.schemas.get(name).cloned().filter(|n| {
+                n.pointer("/discriminator/propertyName") == Some(&Value::from(property))
+            }) else {
+                continue;
+            };
+            self.unwrap_variants(&mut nested);
+            if let Some(Value::Array(variants)) = nested.get_mut("oneOf") {
+                self.promote_variants(variants, property, name);
+            }
+            self.schemas.insert(name.to_owned(), nested);
         }
     }
 
@@ -3195,6 +3351,114 @@ mod tests {
         assert_eq!(
             input["discriminator"]["mapping"],
             json!({ "call": "#/components/schemas/Call", "message": "#/components/schemas/Message" })
+        );
+    }
+
+    #[test]
+    fn nested_unions_with_inline_variants_are_flattened_in_any_order() {
+        let tagged =
+            |tag: &str| json!({ "type": "object", "properties": { "type": { "const": tag } } });
+        let nested = json!({
+            "oneOf": [
+                { "$ref": "#/components/schemas/User" },
+                { "allOf": [{ "$ref": "#/components/schemas/Call" }], "not": { "required": ["audio"] } },
+                { "type": "object", "properties": { "type": { "const": "inline" } } }
+            ],
+            "discriminator": { "propertyName": "type" }
+        });
+        let input = json!({
+            "oneOf": [{ "$ref": "#/components/schemas/Easy" }, { "$ref": "#/components/schemas/Item" }],
+            "discriminator": { "propertyName": "type" }
+        });
+        for order in [["Input", "Item"], ["Item", "Input"]] {
+            let mut schemas = Map::new();
+            for name in order {
+                let schema = if name == "Input" { &input } else { &nested };
+                schemas.insert(name.into(), schema.clone());
+            }
+            schemas.insert("Easy".into(), tagged("message"));
+            schemas.insert("User".into(), tagged("message"));
+            schemas.insert("Call".into(), tagged("call"));
+            let doc = normalized(json!({ "components": { "schemas": schemas } }));
+            assert_eq!(
+                doc["components"]["schemas"]["Input"]["oneOf"],
+                json!([
+                    { "$ref": "#/components/schemas/Easy" },
+                    { "$ref": "#/components/schemas/User" },
+                    { "$ref": "#/components/schemas/Call" },
+                    { "$ref": "#/components/schemas/ItemInlineVariant" }
+                ]),
+                "{order:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn all_of_over_an_untagged_union_gives_each_variant_the_fields() {
+        let object = |field: &str| json!({ "type": "object", "required": [field], "properties": { field: { "type": "string" } } });
+        let doc = normalized(json!({ "components": { "schemas": {
+            "Base": object("id"),
+            "Card": { "allOf": [{ "$ref": "#/components/schemas/Base" }, object("number")] },
+            "Transfer": object("iban"),
+            "Method": { "oneOf": [
+                { "$ref": "#/components/schemas/Card" },
+                { "$ref": "#/components/schemas/Transfer" },
+                { "type": "null" }
+            ] },
+            "Payment": {
+                "description": "d",
+                "allOf": [{ "$ref": "#/components/schemas/Method" }],
+                "required": ["amount"],
+                "properties": { "amount": { "type": "integer" } }
+            }
+        } } }));
+        let s = &doc["components"]["schemas"];
+        assert_eq!(
+            s["Payment"],
+            json!({ "description": "d", "oneOf": [
+                { "$ref": "#/components/schemas/PaymentCard" },
+                { "$ref": "#/components/schemas/PaymentTransfer" }
+            ] })
+        );
+        assert_eq!(
+            s["PaymentCard"]["allOf"],
+            json!([{ "$ref": "#/components/schemas/Card" }])
+        );
+        assert_eq!(s["PaymentTransfer"]["required"], json!(["amount"]));
+    }
+
+    #[test]
+    fn a_variant_adding_nothing_to_an_untagged_union_is_its_variants() {
+        let audio = |field: &str| {
+            json!({ "type": "object", "required": ["type", field], "properties": {
+                "type": { "type": "string", "const": "audio", "description": "Always `audio`." },
+                field: { "type": "string" }
+            } })
+        };
+        let doc = normalized(json!({ "components": { "schemas": {
+            "Part": {
+                "oneOf": [{ "$ref": "#/components/schemas/Text" }, {
+                    "allOf": [{ "$ref": "#/components/schemas/Audio" }],
+                    "required": ["type"],
+                    "properties": { "type": { "type": "string", "const": "audio" } }
+                }],
+                "discriminator": { "propertyName": "type" }
+            },
+            "Text": { "type": "object", "properties": { "type": { "const": "text" } } },
+            "Audio": {
+                "oneOf": [{ "$ref": "#/components/schemas/Url" }, { "$ref": "#/components/schemas/File" }],
+                "not": { "required": ["url", "file_id"] }
+            },
+            "Url": audio("url"),
+            "File": audio("file_id")
+        } } }));
+        assert_eq!(
+            doc["components"]["schemas"]["Part"]["oneOf"],
+            json!([
+                { "$ref": "#/components/schemas/Text" },
+                { "$ref": "#/components/schemas/Url" },
+                { "$ref": "#/components/schemas/File" }
+            ])
         );
     }
 

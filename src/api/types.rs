@@ -910,7 +910,8 @@ fn flattened<'a>(
             }
             continue;
         }
-        let part = field.r#type.referenced_schema().unwrap_or_default();
+        let part = (field.r#type.referenced_schema())
+            .unwrap_or_else(|| field.name.trim_start_matches("__flatten_"));
         let Some(TypeData::Struct { fields: inner, .. }) = types.get(part).map(|t| &t.data) else {
             if strict {
                 bail!(

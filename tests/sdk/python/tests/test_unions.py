@@ -49,6 +49,18 @@ class Server:
         return json.loads(self.calls[-1].content)
 
 
+class ComposedUnionTest(unittest.TestCase):
+    def test_each_variant_gets_the_fields_an_all_of_adds(self) -> None:
+        for payment, model in [
+            ({"account_id": "a", "card_number": "4242", "country": "fr", "amount": 1}, models.PaymentCardMethod),
+            ({"iban": "FR76", "country": 33, "amount": 2}, models.PaymentTransferMethod),
+        ]:
+            response = models.Response.from_dict({"id": "r", "model": "alpha-1", "payment": payment})
+            self.assertIsInstance(response.payment, model)
+            self.assertEqual(response.payment.amount, payment["amount"])
+            self.assertEqual(response.to_dict()["payment"], payment)
+
+
 class SharedJsonTypeTest(unittest.TestCase):
     def prompt(self, value: object) -> object:
         return models.Completion.from_dict(completion(prompt=value)).prompt

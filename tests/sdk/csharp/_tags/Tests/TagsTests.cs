@@ -39,6 +39,17 @@ public class TagsTests
     }
 
     [Fact]
+    public void AWrappedUnionKeepsWhatEachVariantRequires()
+    {
+        static ToolTurnPartsItem Part(string json) => JsonSerializer.Deserialize(json, Context.ToolTurnPartsItem)!;
+        var url = Assert.IsType<ToolTurnPartsItem.Audio>(Part("""{"type": "audio", "url": "u"}"""));
+        Assert.Equal("u", url.Value.Url);
+        var file = Assert.IsType<ToolTurnPartsItem.AudioFilePart>(Part("""{"type": "audio", "file_id": "f"}"""));
+        Assert.Equal("f", file.Value.FileId);
+        Assert.Throws<JsonException>(() => Part("""{"type": "audio"}"""));
+    }
+
+    [Fact]
     public void SharedTagsRoundTrip()
     {
         const string json = """
@@ -46,7 +57,10 @@ public class TagsTests
                 {"type": "message", "content": "hi"},
                 {"type": "message", "role": "user", "parts": ["a"]},
                 {"type": "message", "id": "m1", "parts": []},
-                {"type": "tool", "output": "42"}
+                {"type": "tool", "output": "42"},
+                {"type": "tool", "output": "42", "parts": [
+                    {"type": "text", "text": "t"}, {"type": "audio", "url": "u"}, {"type": "audio", "file_id": "f"}
+                ]}
             ]}
             """;
         var conversation = JsonSerializer.Deserialize(json, Context.Conversation)!;

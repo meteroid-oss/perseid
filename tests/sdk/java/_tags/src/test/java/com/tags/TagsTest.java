@@ -9,6 +9,7 @@ import com.tags.exceptions.InvalidDataException;
 import com.tags.models.AssistantTurn;
 import com.tags.models.Conversation;
 import com.tags.models.SimpleTurn;
+import com.tags.models.ToolTurnPartsItem;
 import com.tags.models.Turn;
 import com.tags.models.UserTurn;
 import java.util.List;
@@ -60,13 +61,22 @@ class TagsTest {
     }
 
     @Test
+    void aWrappedUnionKeepsItsVariants() {
+        ToolTurnPartsItem url = ToolTurnPartsItem.fromJson("{\"type\":\"audio\",\"url\":\"u\"}");
+        assertEquals("u", url.asAudio().data().url());
+        ToolTurnPartsItem file = ToolTurnPartsItem.fromJson("{\"type\":\"audio\",\"file_id\":\"f\"}");
+        assertEquals("f", file.asAudioFilePart().data().fileId());
+    }
+
+    @Test
     void sharedTagsRoundTrip() throws Exception {
         String json =
                 "{\"turns\":["
                         + "{\"type\":\"message\",\"content\":\"hi\"},"
                         + "{\"type\":\"message\",\"role\":\"user\",\"parts\":[\"a\"]},"
                         + "{\"type\":\"message\",\"id\":\"m1\",\"parts\":[]},"
-                        + "{\"type\":\"tool\",\"output\":\"42\"}]}";
+                        + "{\"type\":\"tool\",\"output\":\"42\"},"
+                        + "{\"type\":\"tool\",\"output\":\"42\",\"parts\":[{\"type\":\"text\",\"text\":\"t\"},{\"type\":\"audio\",\"url\":\"u\"},{\"type\":\"audio\",\"file_id\":\"f\"}]}]}";
         Conversation conversation = Conversation.fromJson(json);
         assertEquals(PLAIN.readTree(json), PLAIN.readTree(conversation.toJson()));
         assertEquals(conversation, Conversation.fromJson(conversation.toJson()));
