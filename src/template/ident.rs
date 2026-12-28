@@ -269,9 +269,7 @@ const FSHARP: &[&str] = &[
     "lsr",
     "lxor",
     "mod",
-    "sig",
     "params",
-    "base",
 ];
 
 pub(crate) fn keywords(language: &str) -> Result<Vec<&'static [&'static str]>, Error> {

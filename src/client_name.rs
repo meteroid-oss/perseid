@@ -344,7 +344,7 @@ pub fn collision(name: &str) -> Option<String> {
         ));
     }
     // The package segment (`com.public.api`, Go's `package default`) must not be a keyword.
-    let keyword = ["rust", "python", "go", "java", "typescript", "fsharp"]
+    let keyword = ["rust", "python", "go", "java", "typescript"]
         .into_iter()
         .filter_map(|language| crate::template::ident::keywords(language).ok())
         .flatten()
@@ -468,6 +468,8 @@ mod tests {
         assert!(check("Public").is_err());
         assert!(check("Default").is_err());
         assert!(check("Acme").is_ok());
+        // .NET names stay in UpperCamelCase, where no keyword is.
+        assert_eq!(collision("Component"), None);
     }
 
     #[test]
