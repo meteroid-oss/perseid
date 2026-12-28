@@ -170,7 +170,12 @@ type internal DecimalConverter() =
 
     override _.Read(reader, _, _) =
         match reader.TokenType with
-        | JsonTokenType.String -> Decimal.Parse(reader.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture)
+        | JsonTokenType.String ->
+            let text = reader.GetString()
+
+            match Decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture) with
+            | true, value -> value
+            | _ -> raise (JsonException $"`{text}` is not a decimal")
         | _ -> reader.GetDecimal()
 
     override _.Write(writer, value, _) =

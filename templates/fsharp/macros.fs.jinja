@@ -135,3 +135,6 @@ unit
 
 {# An F# string literal. -#}
 {% macro str(text) %}{{ text | tojson }}{% endmacro %}
+
+{# An F# list of string literals. -#}
+{% macro str_list(items) %}[ {% for item in items %}{{ str(item) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% endmacro %}

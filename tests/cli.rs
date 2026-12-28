@@ -1057,10 +1057,7 @@ fn fsharp_resources_come_after_the_resources_they_hold() {
     );
     let widgets = fs::read_to_string(dir.path().join("fsharp/Features/Api/WidgetsApi.fs")).unwrap();
     assert!(widgets.contains("member this.ListAll("), "{widgets}");
-    assert!(
-        widgets.contains("Cursor(Some [ \"next_cursor\" ], None)"),
-        "{widgets}"
-    );
+    assert!(widgets.contains("Cursor [ \"next_cursor\" ]"), "{widgets}");
 }
 
 #[test]

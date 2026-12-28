@@ -1,0 +1,76 @@
+openapi: 3.1.0
+info: {title: Params, version: 1.0.0}
+servers: [{url: https://params.test}]
+security: [{bearer: []}]
+components:
+  securitySchemes: {bearer: {type: http, scheme: bearer}}
+  schemas:
+    Item: {type: object, required: [id], properties: {id: {type: string}, amount: {type: string, format: decimal}}}
+    Codes: {type: object, properties: {deep: {type: array, items: {type: string}}, csv: {type: array, items: {type: string}}}}
+    ItemPage: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Item'}}, total_pages: {type: integer}, total: {type: integer}, has_more: {type: boolean}}}
+    Nested: {type: object, properties: {name: {type: string}, address: {type: object, properties: {city: {type: string}}}, tags: {type: array, items: {type: string}}, lines: {type: array, items: {$ref: '#/components/schemas/Item'}}}}
+paths:
+  /paged:
+    get:
+      operationId: paged.list
+      x-pagination: {page: page, items: data, total_pages: total_pages}
+      parameters: [{name: page, in: query, schema: {type: integer}}, {name: per_page, in: query, schema: {type: integer}}]
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/ItemPage'}}}}}
+  /offset:
+    get:
+      operationId: offsets.list
+      x-pagination: {offset: offset, items: data, total: total}
+      parameters: [{name: offset, in: query, schema: {type: integer}}, {name: limit, in: query, schema: {type: integer}}]
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/ItemPage'}}}}}
+  /cursor:
+    get:
+      operationId: cursors.list
+      parameters: [{name: starting_after, in: query, schema: {type: string}}, {name: ending_before, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer}}]
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/ItemPage'}}}}}
+  /label/{ids}:
+    get:
+      operationId: styles.label
+      parameters: [{name: ids, in: path, required: true, style: label, explode: true, schema: {type: array, items: {type: string}}}]
+      responses: {'204': {description: ok}}
+  /matrix/{id}:
+    get:
+      operationId: styles.matrix
+      parameters: [{name: id, in: path, required: true, style: matrix, schema: {type: string}}]
+      responses: {'204': {description: ok}}
+  /simple/{ids}:
+    get:
+      operationId: styles.simple
+      parameters: [{name: ids, in: path, required: true, schema: {type: array, items: {type: string}}}]
+      responses: {'204': {description: ok}}
+  /query:
+    get:
+      operationId: styles.query
+      parameters:
+        - {name: deep, in: query, style: deepObject, explode: true, schema: {$ref: '#/components/schemas/Nested'}}
+        - {name: js, in: query, content: {application/json: {schema: {$ref: '#/components/schemas/Nested'}}}}
+        - {name: piped, in: query, style: pipeDelimited, explode: false, schema: {type: array, items: {type: string}}}
+        - {name: X-Ids, in: header, content: {application/json: {schema: {type: array, items: {type: integer}}}}}
+      responses: {'204': {description: ok}}
+  /form:
+    post:
+      operationId: styles.form
+      requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {$ref: '#/components/schemas/Nested'}}}}
+      responses: {'204': {description: ok}}
+  /encoded-form:
+    post:
+      operationId: styles.encoded
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/Codes'}
+            encoding: {deep: {style: deepObject, explode: true}, csv: {style: form, explode: false}}
+      responses: {'204': {description: ok}}
+  /item:
+    get:
+      operationId: items.get
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Item'}}}}}
+  /bin:
+    get:
+      operationId: items.download
+      responses: {'200': {description: ok, content: {application/octet-stream: {schema: {type: string, format: binary}}}}}

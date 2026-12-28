@@ -401,7 +401,7 @@ type BinaryResponse internal (response: HttpResponseMessage) =
         | t -> Option.ofObj t.MediaType
 
     /// The body as a stream, read once: the other reads take what it has not read.
-    member _.OpenStream(?cancellationToken: CancellationToken) : Task<Stream> =
+    member _.OpenStream() : Task<Stream> =
         task {
             match body with
             | Some stream -> return stream
@@ -417,7 +417,7 @@ type BinaryResponse internal (response: HttpResponseMessage) =
             let cancellationToken = defaultArg cancellationToken CancellationToken.None
 
             try
-                let! stream = this.OpenStream cancellationToken
+                let! stream = this.OpenStream()
                 use buffer = new MemoryStream()
                 do! stream.CopyToAsync(buffer, cancellationToken)
                 return Ok(buffer.ToArray())
@@ -439,7 +439,7 @@ type BinaryResponse internal (response: HttpResponseMessage) =
                 let file = File.Create partial
 
                 try
-                    match! Reads.guarded (fun () -> this.OpenStream cancellationToken) with
+                    match! Reads.guarded (fun () -> this.OpenStream()) with
                     | Error e -> result <- Some(Error e)
                     | Ok stream ->
                         let buffer = Array.zeroCreate<byte> 81920

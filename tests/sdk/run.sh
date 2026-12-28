@@ -164,7 +164,7 @@ GRADLE
       && perseid generate csharp > /dev/null \
       && cp -r "$here/csharp/_twins/Tests" csharp/ && cd csharp && dotnet test Tests) ;;
   fsharp)
-    rm -rf _torture _oauth _unions _tags _twins && dotnet test Tests
+    rm -rf _torture _oauth _unions _tags _twins _params && dotnet test Tests
     # The tests of tests/sdk/fsharp/_torture run on the SDK of tests/fixtures/torture.yaml, with no
     # default base URL.
     (mkdir "$work/torture" && cd "$work/torture" \
@@ -193,5 +193,10 @@ GRADLE
     (mkdir "$work/twins" && cd "$work/twins" \
       && perseid init --sdks fsharp --spec "$here/csharp/_twins/openapi.yaml" > /dev/null \
       && perseid generate fsharp > /dev/null \
-      && cp -r "$here/fsharp/_twins/." fsharp/ && cd fsharp && dotnet test Tests) ;;
+      && cp -r "$here/fsharp/_twins/." fsharp/ && cd fsharp && dotnet test Tests)
+    # Parameter and form styles, where paging starts, and failures outside the happy path.
+    (mkdir "$work/params" && cd "$work/params" \
+      && perseid init --sdks fsharp --spec "$here/fsharp/_params/openapi.yaml" > /dev/null \
+      && perseid generate fsharp > /dev/null \
+      && cp -r "$here/fsharp/_params/Tests" fsharp/ && cd fsharp && dotnet test Tests) ;;
 esac

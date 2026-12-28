@@ -68,14 +68,14 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- for p in op.query_params %}
 {%- set id = m.param(p.ident) %}
 {%- set id = id ~ "Query" if id in ps.taken else id %}
-{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "query", "explode": p.explode, "doc": p.description | default("")} %}
+{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "query", "param": p} %}
 {%- if p.required %}{% set ps.required = ps.required + [entry] %}{% else %}{% set ps.optional = ps.optional + [entry] %}{% endif %}
 {%- set ps.taken = ps.taken + [id] %}
 {%- endfor %}
 {%- for p in op.header_params %}
 {%- set id = m.param(p.ident) %}
 {%- set id = id ~ "Header" if id in ps.taken else id %}
-{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "cookie" if p.cookie else "header", "doc": p.description | default("")} %}
+{%- set entry = {"name": p.name, "id": id, "type": p.type.to_fsharp(), "kind": "cookie" if p.cookie else "jsonHeader" if p.json else "header"} %}
 {%- if p.required %}{% set ps.required = ps.required + [entry] %}{% else %}{% set ps.optional = ps.optional + [entry] %}{% endif %}
 {%- set ps.taken = ps.taken + [id] %}
 {%- endfor %}
@@ -95,7 +95,10 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- set signature.list = signature.list + ["?requestOptions: RequestOptions", "?cancellationToken: CancellationToken"] %}
 {%- set path = namespace(text=m.str(op.path)) %}
 {%- for p in ps.required if p.kind == "path" %}
-{%- set path.text = path.text | replace("{" ~ p.name ~ "}", "\" + ApiRequest.segment (box " ~ p.id ~ ") + \"") %}
+{%- set style = styles[p.name] if p.name in styles else none %}
+{%- set segment = "ApiRequest.segment (box " ~ p.id ~ ")" if style is none
+    else "ApiRequest.styledSegment " ~ m.str(p.name) ~ " (box " ~ p.id ~ ") " ~ m.str(style.style) ~ " " ~ (style.explode | lower) %}
+{%- set path.text = path.text | replace("{" ~ p.name ~ "}", "\" + " ~ segment ~ " + \"") %}
 {%- endfor %}
 
 {{ m.doc(op.description, "`" ~ op.method | upper ~ " " ~ op.path ~ "`") | indent(4, true) }}
@@ -104,10 +107,18 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- endif %}
     member _.{{ method }}({{ signature.list | join(", ") }}) : Task<Result<{{ value }}, ApiError>> =
         ApiRequest.create {{ m.str((resource.path | join(".")) ~ "." ~ op.name) }} {{ m.str(op.method) }} ({{ path.text | replace(" + \"\")", ")") }})
-{%- for p in ps.required + ps.optional if p.kind in ["query", "header", "cookie"] %}
+{%- for p in ps.required + ps.optional if p.kind in ["query", "header", "jsonHeader", "cookie"] %}
 {%- set value_expr = "(Some " ~ p.id ~ ")" if p in ps.required else p.id %}
 {%- if p.kind == "query" %}
-        |> ApiRequest.query {{ m.str(p.name) }} {{ value_expr }} {{ "true" if p.explode else "false" }}
+{%- if p.param.json %}
+        |> ApiRequest.jsonQuery {{ m.str(p.name) }} {{ value_expr }}
+{%- elif p.param.delimiter is defined %}
+        |> ApiRequest.delimitedQuery {{ m.str(p.name) }} {{ value_expr }} {{ m.str(p.param.delimiter) }}
+{%- elif p.param.deep_object %}
+        |> ApiRequest.deepQuery {{ m.str(p.name) }} {{ value_expr }}
+{%- else %}
+        |> ApiRequest.query {{ m.str(p.name) }} {{ value_expr }} {{ p.param.explode | lower }}
+{%- endif %}
 {%- else %}
         |> ApiRequest.{{ p.kind }} {{ m.str(p.name) }} {{ value_expr }}
 {%- endif %}
@@ -160,7 +171,7 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- elif op.request_body_kind == "binary" %}
 {%- set lines.list = ["ApiRequest.upload " ~ source ~ " " ~ m.str(op.request_body_content_type | default("application/octet-stream"))] %}
 {%- elif op.request_body_is_form | default(false) %}
-{%- set lines.list = ["ApiRequest.form " ~ body_expr.text] %}
+{%- set lines.list = ["ApiRequest.form " ~ (("(" ~ body_expr.text ~ ")") if body_expr.text != source else source) ~ " " ~ m.str_list(op.form_deep_object | default([])) ~ " " ~ m.str_list(op.form_unexploded | default([]))] %}
 {%- else %}
 {%- set lines.list = ["ApiRequest.json " ~ (("(" ~ body_expr.text ~ ")") if body_expr.text != source else source)] %}
 {%- endif %}
@@ -194,21 +205,32 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- if page_param and pg.item_schema in types and response %}
 {%- set item = pg.item_schema | to_upper_camel_case %}
 {%- set others = namespace(list=[]) %}
+{%- set before = (ps.optional | selectattr("kind", "equalto", "query") | selectattr("name", "equalto", pg.before) | first) if pg.before is defined else none %}
 {%- set read = "n.Deserialize<" ~ page_param.type ~ "> Json.options" %}
 {%- for p in ps.required %}
 {%- set others.list = others.list + [("(match next with Some n -> " ~ read ~ " | None -> " ~ p.id ~ ")") if p.id == page_param.id else p.id] %}
 {%- endfor %}
 {%- for p in ps.optional %}
-{%- set others.list = others.list + ["?" ~ p.id ~ " = " ~ (("(match next with Some n -> Some(" ~ read ~ ") | None -> " ~ p.id ~ ")") if p.id == page_param.id else p.id)] %}
+{%- set guard = "" if not before else (" when backwards" if p.id == before.id else " when not backwards") %}
+{%- set paged = p.id == page_param.id or (before and p.id == before.id) %}
+{%- set others.list = others.list + ["?" ~ p.id ~ " = " ~ (("(match next with Some n" ~ guard ~ " -> Some(" ~ read ~ ") | _ -> " ~ p.id ~ ")") if paged else p.id)] %}
 {%- endfor %}
 {%- set others.list = others.list + ["?requestOptions = requestOptions", "?cancellationToken = cancellationToken"] %}
 
     /// <summary>Every item of <c>{{ method }}</c>, fetching the pages as the sequence is read; an error ends it.</summary>
     member this.{{ method }}All({{ signature.list | join(", ") }}) : IAsyncEnumerable<Result<{{ item }}, ApiError>> =
-        Paging.items<{{ response }}, {{ item }}>
+{%- if before %}
+        let backwards = {{ before.id }}.IsSome
+
+{%- endif %}
+        Paging.items<{{ response }}, {{ item }}, _>
             { Style =
 {%- if pg.style == "cursor" %}
-                Cursor({% if pg.next_cursor is defined %}Some [ {% for s in pg.next_cursor %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% else %}None{% endif %}, {% if pg.item_cursor is defined %}Some {{ m.str(pg.item_cursor) }}{% else %}None{% endif %})
+{%- if pg.next_cursor is defined %}
+                Cursor {{ m.str_list(pg.next_cursor) }}
+{%- else %}
+                ItemCursor({{ m.str(pg.item_cursor) }}, {{ "backwards" if before else "false" }})
+{%- endif %}
 {%- elif pg.style == "page" %}
                 Number {{ pg.first_page }}L
 {%- else %}
@@ -218,6 +240,7 @@ type {{ class_name }} internal (transport: ApiTransport) =
 {%- for key, field in [("has_more", "HasMore"), ("total_pages", "TotalPages"), ("total", "Total")] %}
               {{ field }} = {% if pg[key] is defined %}Some [ {% for s in pg[key] %}{{ m.str(s) }}{% if not loop.last %}; {% endif %}{% endfor %} ]{% else %}None{% endif %}
 {%- endfor %} }
+            {{ ("(Some " ~ page_param.id ~ ")") if page_param in ps.required else page_param.id }}
             (fun next -> this.{{ method }}({{ others.list | join(", ") }}))
 {%- endif %}
 {%- endif %}

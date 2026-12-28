@@ -8,8 +8,11 @@ open FSharp.Control
 
 /// How a list operation pages.
 type internal PageStyle =
-    /// The cursor of the next page is at `next` in the page, else the `item` cursor of its last item.
-    | Cursor of next: string list option * item: string option
+    /// The cursor of the next page is at `next` in the page.
+    | Cursor of next: string list
+    /// The cursor of the next page is the `item` property of the last item, or of the first one
+    /// when paging `backwards`.
+    | ItemCursor of item: string * backwards: bool
     /// Pages are numbered from `first`.
     | Number of first: int64
     /// The offset of the first item.
@@ -43,16 +46,25 @@ module internal Paging =
             | JsonValueKind.Number, (true, n) -> Some n
             | _ -> None)
 
-    /// Every item of every page: `fetch` gets the value of the page parameter, `None` for the first
-    /// page, and stops at the first error, which ends the sequence.
-    let items<'Page, 'Item>
+    /// Every item of every page from `start`, the page parameter the caller gave: `fetch` gets its
+    /// value for the following pages, `None` for the first one. The first error ends the sequence.
+    let items<'Page, 'Item, 'Start>
         (shape: PageShape)
+        (start: 'Start option)
         (fetch: JsonElement option -> Task<Result<'Page, ApiError>>)
         : IAsyncEnumerable<Result<'Item, ApiError>> =
         taskSeq {
+            let start = start |> Option.map (fun value -> Json.toElement (box value))
             let mutable next = None
-            let mutable fetched = 0L
-            let mutable pageNumber = match shape.Style with Number first -> first | _ -> 0L
+            let mutable cursor = start |> Option.map _.GetRawText()
+            let mutable offset = number start |> Option.defaultValue 0L
+
+            let mutable pageNumber =
+                match shape.Style, number start with
+                | _, Some page -> page
+                | Number first, None -> first
+                | _ -> 0L
+
             let mutable go = true
 
             while go do
@@ -71,7 +83,7 @@ module internal Paging =
                     for item in items do
                         yield Ok(item.Deserialize<'Item> Json.options)
 
-                    fetched <- fetched + int64 items.Length
+                    offset <- offset + int64 items.Length
 
                     let more =
                         match shape.HasMore |> Option.bind (at element) with
@@ -81,7 +93,7 @@ module internal Paging =
                     let more =
                         more
                         && (match number (shape.Total |> Option.bind (at element)) with
-                            | Some total -> fetched < total
+                            | Some total -> offset < total
                             | None -> true)
 
                     next <-
@@ -89,22 +101,20 @@ module internal Paging =
                             None
                         else
                             match shape.Style with
-                            | Cursor(path, item) ->
-                                let fromPage = path |> Option.bind (at element)
-
-                                let fromItem =
-                                    item |> Option.bind (fun name -> List.tryLast items |> Option.bind (fun i -> at i [ name ]))
-
-                                match Option.orElse fromItem fromPage with
-                                | Some c when c.ValueKind = JsonValueKind.String && c.GetString() = "" -> None
-                                | c -> c
+                            | Cursor path -> at element path
+                            | ItemCursor(item, backwards) ->
+                                (if backwards then List.tryHead items else List.tryLast items)
+                                |> Option.bind (fun i -> at i [ item ])
                             | Number first ->
                                 match number (shape.TotalPages |> Option.bind (at element)) with
                                 | Some total when pageNumber + 1L - first >= total -> None
                                 | _ ->
                                     pageNumber <- pageNumber + 1L
                                     Some(JsonSerializer.SerializeToElement pageNumber)
-                            | Offset -> Some(JsonSerializer.SerializeToElement fetched)
+                            | Offset -> Some(JsonSerializer.SerializeToElement offset)
 
-                    go <- next.IsSome
+                    // An empty cursor, or the one just used, would fetch the same page forever.
+                    let following = next |> Option.map _.GetRawText()
+                    go <- next.IsSome && following <> cursor && following <> Some "\"\""
+                    cursor <- following
         }

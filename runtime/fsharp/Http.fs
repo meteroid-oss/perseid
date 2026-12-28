@@ -57,7 +57,7 @@ type @@CLIENT_NAME@@ClientOptions =
         MaxRetries: int
         /// The `User-Agent` header, `@@USER_AGENT_PREFIX@@-fsharp/<version>` by default.
         UserAgent: string option
-        /// Headers sent with every request.
+        /// Headers sent with every request, replacing those the client sets.
         Headers: (string * string) list
         /// The HTTP client to send requests with, which the caller then disposes.
         HttpClient: HttpClient option
@@ -165,24 +165,67 @@ module ApiRequest =
 
     let private text (value: obj) = Json.scalarText (Json.toElement value)
 
-    /// The pairs of a query parameter: lists repeat the name when `explode`, else join with commas,
-    /// and objects give `name[key]` pairs.
-    let private pairs name (value: obj) explode =
-        let element = Json.toElement value
+    let private isNested (element: JsonElement) =
+        element.ValueKind = JsonValueKind.Object || element.ValueKind = JsonValueKind.Array
 
+    let private present (element: JsonElement) =
+        [ for item in element.EnumerateArray() do
+              if item.ValueKind <> JsonValueKind.Null then
+                  item ]
+
+    /// The pairs of a nested value: `name[key]=value`, `name[]=item` for scalars in a list and
+    /// `name[0][key]=value` for objects in one.
+    let rec private flatten name (element: JsonElement) =
         match element.ValueKind with
         | JsonValueKind.Null -> []
-        | JsonValueKind.Array when explode -> [ for item in element.EnumerateArray() -> name, Json.scalarText item ]
-        | JsonValueKind.Array -> [ name, element.EnumerateArray() |> Seq.map Json.scalarText |> String.concat "," ]
-        | JsonValueKind.Object ->
-            [ for p in element.EnumerateObject() -> $"{name}[{p.Name}]", Json.scalarText p.Value ]
+        | JsonValueKind.Object -> [ for p in element.EnumerateObject() do yield! flatten $"{name}[{p.Name}]" p.Value ]
+        | JsonValueKind.Array ->
+            element.EnumerateArray()
+            |> Seq.mapi (fun i item -> flatten (if isNested item then $"{name}[{i}]" else $"{name}[]") item)
+            |> List.concat
         | _ -> [ name, Json.scalarText element ]
+
+    /// The pairs of a query parameter or form field: a list of scalars repeats the name when
+    /// `explode`, else joins with commas, unless `deep` nests it as everything else.
+    let private pairs name (element: JsonElement) deep explode =
+        let scalars =
+            element.ValueKind = JsonValueKind.Array
+            && not (element.EnumerateArray() |> Seq.exists isNested)
+
+        if not scalars || deep then
+            flatten name element
+        else
+            match present element |> List.map Json.scalarText with
+            | [] -> []
+            | items when explode -> [ for item in items -> name, item ]
+            | items -> [ name, String.concat "," items ]
+
+    let private addQuery found (request: ApiRequest) = { request with Query = request.Query @ found }
 
     /// Adds the query parameter `name`, when it has a value.
     let query name (value: 'T option) explode (request: ApiRequest) =
         match value with
         | None -> request
-        | Some v -> { request with Query = request.Query @ pairs name (box v) explode }
+        | Some v -> addQuery (pairs name (Json.toElement (box v)) false explode) request
+
+    /// Adds the query parameter `name` of `style: deepObject`, when it has a value.
+    let deepQuery name (value: 'T option) (request: ApiRequest) =
+        match value with
+        | None -> request
+        | Some v -> addQuery (pairs name (Json.toElement (box v)) true true) request
+
+    /// Adds the query parameter `name`, a list joined by `delimiter`, when it has items.
+    let delimitedQuery name (value: 'T option) (delimiter: string) (request: ApiRequest) =
+        match value |> Option.map (fun v -> Json.toElement (box v)) with
+        | Some list when list.ValueKind = JsonValueKind.Array && not (present list).IsEmpty ->
+            addQuery [ name, present list |> List.map Json.scalarText |> String.concat delimiter ] request
+        | _ -> request
+
+    /// Adds the query parameter `name` as JSON text, when it has a value.
+    let jsonQuery name (value: 'T option) (request: ApiRequest) =
+        match value with
+        | None -> request
+        | Some v -> addQuery [ name, (Json.toElement (box v)).GetRawText() ] request
 
     /// Adds the header `name`, when it has a value; lists are comma-separated.
     let header name (value: 'T option) (request: ApiRequest) =
@@ -198,36 +241,71 @@ module ApiRequest =
 
             { request with Headers = request.Headers @ [ name, text ] }
 
+    /// Adds the header `name` as JSON text, when it has a value.
+    let jsonHeader name (value: 'T option) (request: ApiRequest) =
+        match value with
+        | None -> request
+        | Some v -> { request with Headers = request.Headers @ [ name, (Json.toElement (box v)).GetRawText() ] }
+
     /// Adds the cookie `name`, when it has a value.
     let cookie name (value: 'T option) (request: ApiRequest) =
         match value with
         | None -> request
         | Some v -> { request with Cookies = request.Cookies @ [ name, text (box v) ] }
 
+    // `Uri` would resolve dot segments, sending the request elsewhere.
+    let private notDots segment =
+        match segment with
+        | "."
+        | ".." -> invalidArg "value" $"`{segment}` is not a path segment"
+        | _ -> segment
+
     /// A path parameter, escaped.
     let segment (value: obj) =
-        match text value with
-        // `Uri` would resolve them, sending the request elsewhere.
-        | "."
-        | ".." as dots -> invalidArg "value" $"`{dots}` is not a path segment"
-        | segment -> Uri.EscapeDataString segment
+        notDots (Uri.EscapeDataString(text value))
+
+    /// The path parameter `name` in its OpenAPI `style`, escaped: `simple`, `label`, `matrix`, or
+    /// `json` for JSON text.
+    let styledSegment (name: string) (value: obj) (style: string) (explode: bool) =
+        let element = Json.toElement value
+        let escape (e: JsonElement) = Uri.EscapeDataString(Json.scalarText e)
+        let key = Uri.EscapeDataString name
+
+        let prefix, separator =
+            match style with
+            | "label" -> ".", "."
+            | "matrix" -> ";", ";"
+            | _ -> "", ","
+
+        let joined items = String.concat (if explode then separator else ",") items
+        // Unexploded, `matrix` names the parameter once.
+        let head = if style = "matrix" && not explode then $";{key}=" else prefix
+
+        match element.ValueKind with
+        | _ when style = "json" -> Uri.EscapeDataString(element.GetRawText())
+        | JsonValueKind.Array when style = "matrix" && explode ->
+            element.EnumerateArray() |> Seq.map (fun item -> $";{key}={escape item}") |> String.concat ""
+        | JsonValueKind.Array -> head + joined (element.EnumerateArray() |> Seq.map escape)
+        | JsonValueKind.Object ->
+            let equals = if explode then "=" else ","
+            head + joined [ for p in element.EnumerateObject() -> Uri.EscapeDataString p.Name + equals + escape p.Value ]
+        | _ ->
+            match escape element with
+            | "" when style = "matrix" -> $";{key}"
+            | scalar when style = "matrix" -> $";{key}={scalar}"
+            | scalar -> prefix + scalar
+        |> notDots
 
     /// Sends `value` as the JSON body.
     let json (value: 'T) (request: ApiRequest) =
         { request with Body = JsonBody(Json.serialize value) }
 
-    /// Sends the properties of `value` as a form.
-    let form (value: 'T) (request: ApiRequest) =
-        let element = Json.toElement (box value)
-
+    /// Sends the properties of `value` as a form: lists of the `deep` ones as `name[]=item`, those
+    /// of the `unexploded` ones joined with commas.
+    let form (value: 'T) (deep: string list) (unexploded: string list) (request: ApiRequest) =
         let fields =
-            [ for p in element.EnumerateObject() do
-                  match p.Value.ValueKind with
-                  | JsonValueKind.Null -> ()
-                  | JsonValueKind.Array ->
-                      for item in p.Value.EnumerateArray() do
-                          yield p.Name, Json.scalarText item
-                  | _ -> yield p.Name, Json.scalarText p.Value ]
+            [ for p in (Json.toElement (box value)).EnumerateObject() do
+                  yield! pairs p.Name p.Value (List.contains p.Name deep) (not (List.contains p.Name unexploded)) ]
 
         { request with Body = FormBody fields }
 
@@ -256,6 +334,14 @@ type internal RawResponse =
 type internal Reply =
     | Read of RawResponse
     | Unread of HttpResponseMessage
+
+/// What one attempt gave.
+type internal Outcome =
+    /// A success response, its body left to read.
+    | Opened of HttpResponseMessage
+    /// A whole response, and the delay before a retry it asks for.
+    | Answered of RawResponse * retryAfter: TimeSpan option
+    | Failed of ApiError
 
 /// Sends requests: authentication, retries with backoff, timeouts and error responses.
 type ApiTransport
@@ -407,6 +493,15 @@ type ApiTransport
         |> Seq.map (fun h -> h.Key.ToLowerInvariant(), List.ofSeq h.Value)
         |> Map.ofSeq
 
+    static let named name (header: string, _: string) =
+        String.Equals(header, name, StringComparison.OrdinalIgnoreCase)
+
+    /// `headers`, each of the `overriding` ones replacing those of the same name.
+    static let overrideWith overriding headers =
+        (headers
+         |> List.filter (fun (name, _) -> not (overriding |> List.exists (named name))))
+        @ overriding
+
     let uri (request: ApiRequest) (authQuery: (string * string) list) =
         let query =
             request.Query @ authQuery
@@ -462,13 +557,8 @@ type ApiTransport
             let mutable authQuery = []
             let mutable cookies = request.Cookies |> List.map (fun (k, v) -> $"{k}={Uri.EscapeDataString v}")
 
-            let named name (header, _) =
-                String.Equals(header, name, StringComparison.OrdinalIgnoreCase)
-
             let headers =
-                [ // An event stream asks for its own media type.
-                  if not (request.Headers |> List.exists (named "Accept")) then
-                      yield "Accept", "application/json, */*;q=0.8"
+                [ yield "Accept", "application/json, */*;q=0.8"
                   for _, kind, value in found do
                       match kind with
                       | Bearer
@@ -479,9 +569,9 @@ type ApiTransport
                       | ApiKey(_, param) -> cookies <- cookies @ [ $"{param}={Uri.EscapeDataString value}" ]
                   yield "User-Agent", userAgent
                   yield! fixedHeaders
-                  yield "@@HEADER_PREFIX@@-req-id", Guid.NewGuid().ToString("N")
-                  yield! options.Headers
-                  yield! request.Headers ]
+                  yield "@@HEADER_PREFIX@@-req-id", Guid.NewGuid().ToString("N") ]
+                |> overrideWith options.Headers
+                |> overrideWith request.Headers
 
             let headers =
                 if
@@ -494,17 +584,10 @@ type ApiTransport
                 else
                     headers
 
-            // The headers of the call replace those of the same name.
-            let callHeaders =
-                request.Options.Headers
-                @ (request.Options.IdempotencyKey
-                   |> Option.map (fun key -> "Idempotency-Key", key)
-                   |> Option.toList)
-
             let headers =
-                (headers
-                 |> List.filter (fun (name, _) -> not (callHeaders |> List.exists (named name))))
-                @ callHeaders
+                headers
+                |> overrideWith request.Options.Headers
+                |> overrideWith (request.Options.IdempotencyKey |> Option.map (fun key -> "Idempotency-Key", key) |> Option.toList)
 
             let headers =
                 match cookies with
@@ -557,50 +640,60 @@ type ApiTransport
                                     HttpCompletionOption.ResponseContentRead
 
                             let! response = http.SendAsync(m, completion, linked.Token)
-                            return Choice1Of2 response
+
+                            if unread && response.IsSuccessStatusCode then
+                                return Opened response
+                            else
+                                use response = response
+                                let! stream = response.Content.ReadAsStreamAsync()
+                                use buffer = new IO.MemoryStream()
+                                do! stream.CopyToAsync(buffer, linked.Token)
+
+                                let raw: RawResponse =
+                                    { Status = int response.StatusCode
+                                      Headers = headersOf response
+                                      Body = buffer.ToArray() }
+
+                                return Answered(raw, retryAfter response)
                         with
-                        | :? OperationCanceledException when cancellationToken.IsCancellationRequested -> return raise (OperationCanceledException cancellationToken)
-                        | :? OperationCanceledException -> return Choice2Of2 ApiError.Timeout
-                        | :? HttpRequestException as e -> return Choice2Of2(Network e)
+                        | :? OperationCanceledException when cancellationToken.IsCancellationRequested ->
+                            return raise (OperationCanceledException cancellationToken)
+                        | :? OperationCanceledException -> return Failed ApiError.Timeout
+                        | :? HttpRequestException as e -> return Failed(Network e)
+                        | :? IO.IOException as e -> return Failed(Network e)
                     }
 
                 match outcome with
-                | Choice2Of2 error when last || not idempotent ->
+                | Failed error when last || not idempotent ->
                     log None (Some error.Message) None
                     result <- Some(Error error)
-                | Choice2Of2 error ->
+                | Failed error ->
                     let wait = backoff attempt
                     log None (Some error.Message) (Some wait)
                     do! Task.Delay(wait, cancellationToken)
-                | Choice1Of2 response when unread && int response.StatusCode >= 200 && int response.StatusCode < 300 ->
+                | Opened response ->
                     log (Some(int response.StatusCode)) None None
                     result <- Some(Ok(Unread response))
-                | Choice1Of2 response ->
-                    use response = response
-                    let status = int response.StatusCode
-                    let! body = response.Content.ReadAsByteArrayAsync()
+                | Answered(raw, _) when raw.Status >= 200 && raw.Status < 300 ->
+                    log (Some raw.Status) None None
+                    result <- Some(Ok(Read raw))
+                | Answered(raw, _) when last || not (shouldRetry raw.Status idempotent) ->
+                    log (Some raw.Status) None None
 
-                    if status >= 200 && status < 300 then
-                        log (Some status) None None
-                        let raw: RawResponse = { Status = status; Headers = headersOf response; Body = body }
-                        result <- Some(Ok(Read raw))
-                    elif last || not (shouldRetry status idempotent) then
-                        log (Some status) None None
+                    let error: HttpError =
+                        { Status = raw.Status
+                          Body = Encoding.UTF8.GetString raw.Body
+                          Headers = raw.Headers }
 
-                        let error: HttpError =
-                            { Status = status
-                              Body = Encoding.UTF8.GetString body
-                              Headers = headersOf response }
+                    result <- Some(Error(ApiError.OfStatus error))
+                | Answered(raw, asked) ->
+                    let wait =
+                        match asked with
+                        | Some d when d >= TimeSpan.Zero && d <= maxRetryAfter -> d
+                        | _ -> backoff attempt
 
-                        result <- Some(Error(ApiError.OfStatus error))
-                    else
-                        let wait =
-                            match retryAfter response with
-                            | Some d when d >= TimeSpan.Zero && d <= maxRetryAfter -> d
-                            | _ -> backoff attempt
-
-                        log (Some status) None (Some wait)
-                        do! Task.Delay(wait, cancellationToken)
+                    log (Some raw.Status) None (Some wait)
+                    do! Task.Delay(wait, cancellationToken)
 
                 attempt <- attempt + 1
 
