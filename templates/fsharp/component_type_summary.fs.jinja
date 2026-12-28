@@ -1,8 +1,7 @@
 {% import "macros.fs.jinja" as m -%}
 {% set _ = set_summary_filename("Types.fs") -%}
 {#- The names of the models, which a union named after a field must not take. -#}
-{% set taken = namespace(names=[]) -%}
-{% for _, type in api.types | items %}{% set taken.names = taken.names + [type.name | to_upper_camel_case] %}{% endfor -%}
+{% set taken = namespace(names=api.types | list | map("to_upper_camel_case") | list) -%}
 
 {#- A record of `fields`, with the properties the SDK does not know as `extra` values, if any. -#}
 {% macro record(type_name, fields, description, fallback, deprecated, extra, taken) -%}
@@ -373,20 +372,21 @@ open System.Globalization
 open System.Text.Json
 open System.Text.Json.Serialization
 open {{ sdk.package_name }}
-{#- The unions, named after the fields and bodies that hold them. #}
+{#- The unions, named after the fields and bodies that hold them. `+` is lazy: without `| list`,
+    reading a list grown over every model walks one nested iterator per item. #}
 {%- set unions = namespace(list=[], names=[]) %}
 {%- set holders = namespace(list=[]) %}
 {%- for _, type in api.types | items %}
 {%- set type_name = type.name | to_upper_camel_case %}
 {%- if type.kind == "struct" %}
-{%- set holders.list = holders.list + [{"owner": type_name, "fields": type.fields}] %}
+{%- set holders.list = (holders.list + [{"owner": type_name, "fields": type.fields}]) | list %}
 {%- elif type.kind == "struct_enum" %}
 {%- if type.repr == "adjacently_tagged" and type.fields %}
-{%- set holders.list = holders.list + [{"owner": (type_name ~ "Fields") ~ ("Record" if (type_name ~ "Fields") in taken.names else ""), "fields": type.fields}] %}
+{%- set holders.list = (holders.list + [{"owner": (type_name ~ "Fields") ~ ("Record" if (type_name ~ "Fields") in taken.names else ""), "fields": type.fields}]) | list %}
 {%- endif %}
 {%- set cases = type.variants | map(attribute="name") | list | enum_names | idents("pascal", "fsharp", "schema `" ~ type.name ~ "`") %}
 {%- for variant in type.variants if variant.type == "struct" and variant.fields | default([]) | length > 0 %}
-{%- set holders.list = holders.list + [{"owner": type_name ~ cases[loop.index0] ~ ("Variant" if cases[loop.index0] in ["Tag", "Tags"] else "") ~ "Data", "fields": variant.fields}] %}
+{%- set holders.list = (holders.list + [{"owner": type_name ~ cases[loop.index0] ~ ("Variant" if cases[loop.index0] in ["Tag", "Tags"] else "") ~ "Data", "fields": variant.fields}]) | list %}
 {%- endfor %}
 {%- endif %}
 {%- endfor %}
@@ -398,8 +398,8 @@ open {{ sdk.package_name }}
 {%- for _ in range(8) %}
 {%- if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif %}
 {%- endfor %}
-{%- set unions.names = unions.names + [name] %}
-{%- set unions.list = unions.list + [{"name": name, "ty": t.ty, "about": field.name}] %}
+{%- set unions.names = (unions.names + [name]) | list %}
+{%- set unions.list = (unions.list + [{"name": name, "ty": t.ty, "about": field.name}]) | list %}
 {%- endif %}
 {%- endfor %}
 {%- endfor %}
@@ -413,8 +413,8 @@ open {{ sdk.package_name }}
 {%- if t.ty.is_list() or t.ty.is_set() or t.ty.is_nullable() %}{% set t.ty = t.ty.inner_type() %}{% elif t.ty.is_map() %}{% set t.ty = t.ty.value_type() %}{% endif %}
 {%- endfor %}
 {%- if t.ty.is_union() %}
-{%- set unions.names = unions.names + [name] %}
-{%- set unions.list = unions.list + [{"name": name, "ty": t.ty, "about": union}] %}
+{%- set unions.names = (unions.names + [name]) | list %}
+{%- set unions.list = (unions.list + [{"name": name, "ty": t.ty, "about": union}]) | list %}
 {%- endif %}
 {%- endif %}
 {%- endfor %}
