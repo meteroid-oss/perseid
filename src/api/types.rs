@@ -893,6 +893,36 @@ pub(crate) fn inline_flattened_fields(types: &mut Types, strict: bool) -> anyhow
     Ok(())
 }
 
+/// Fails on an `allOf` part that is neither an object nor a tagged union, such as a scalar or an
+/// untagged union, which no SDK can embed. Aliases are inlined beforehand.
+pub(crate) fn ensure_embeddable(types: &Types) -> anyhow::Result<()> {
+    for (owner, ty) in types {
+        let TypeData::Struct { fields, .. } = &ty.data else {
+            continue;
+        };
+        for field in fields.iter().filter(|f| f.flatten) {
+            let part = field.r#type.referenced_schema().and_then(|p| types.get(p));
+            if !part.is_some_and(|p| {
+                matches!(
+                    p.data,
+                    TypeData::Struct { .. } | TypeData::StructEnum { .. }
+                )
+            }) {
+                return Err(not_embeddable(owner, field));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn not_embeddable(owner: &str, field: &Field) -> anyhow::Error {
+    let part = (field.r#type.referenced_schema())
+        .unwrap_or_else(|| field.name.trim_start_matches("__flatten_"));
+    anyhow::anyhow!(
+        "schema `{owner}`: its `allOf` part `{part}` is not an object, which this target cannot embed"
+    )
+}
+
 /// `fields` with each embedded part replaced by its own fields; direct fields win.
 fn flattened<'a>(
     types: &'a Types,
@@ -910,13 +940,10 @@ fn flattened<'a>(
             }
             continue;
         }
-        let part = (field.r#type.referenced_schema())
-            .unwrap_or_else(|| field.name.trim_start_matches("__flatten_"));
+        let part = field.r#type.referenced_schema().unwrap_or_default();
         let Some(TypeData::Struct { fields: inner, .. }) = types.get(part).map(|t| &t.data) else {
             if strict {
-                bail!(
-                    "schema `{owner}`: its `allOf` part `{part}` is not an object, which this target cannot embed"
-                );
+                return Err(not_embeddable(owner, field));
             }
             out.push(field.clone());
             continue;
